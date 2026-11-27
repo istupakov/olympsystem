@@ -44,7 +44,8 @@ public class MaterialImportPayloadTests(ContestServiceFixture site) : IClassFixt
             .AddInterceptors(new RejectTestPayloads()).Options;
         var service = new MaterialImportService(new PooledDbContextFactory<OlympContext>(options),
             scope.ServiceProvider.GetRequiredService<IAuthorizationService>(),
-            scope.ServiceProvider.GetRequiredService<IOptions<ContestImportOptions>>());
+            scope.ServiceProvider.GetRequiredService<IOptions<ContestImportOptions>>(),
+            scope.ServiceProvider.GetServices<Olymp.Checker.ISimpleChecker>());
         int[] openTests = [3];
         var archive = ProblemArchives.Zip(
             (contest.Abbr + "/contest.json", JsonSerializer.SerializeToUtf8Bytes(new { id = contest.Id })),

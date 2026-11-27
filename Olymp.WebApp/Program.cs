@@ -127,6 +127,8 @@ builder.Services.AddScoped<ReferenceSubmissionService>();
 builder.Services.AddScoped<ContestExportService>();
 builder.Services.AddScoped<IcpcResultsService>();
 builder.Services.AddScoped<MaterialImportService>();
+builder.Services.AddScoped<ContestBatchService>();
+builder.Services.AddScoped<TestFormatService>();
 builder.Services.AddSingleton<StatementPdfService>();
 builder.Services.AddOptions<DatabaseBackupOptions>()
     .Bind(builder.Configuration.GetSection(DatabaseBackupOptions.SectionName))

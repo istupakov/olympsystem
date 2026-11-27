@@ -28,6 +28,61 @@ public class MaterialImportUpdatesTests(ContestServiceFixture site) : IClassFixt
     }
 
     [Fact]
+    public async Task CheckerChangesAreOptionalNamedAndIdempotent()
+    {
+        var actor = await AdminAsync();
+        var contest = await site.AddContestAsync();
+        await using var scope = site.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
+        db.Attach(contest);
+        var problem = TestEntities.CreateProblem(contest);
+        db.Problems.Add(problem);
+        await db.SaveChangesAsync(Token);
+        var service = scope.ServiceProvider.GetRequiredService<MaterialImportService>();
+        async Task<MaterialImportRow> Preview(object manifest)
+        {
+            using var stream = new MemoryStream(ProblemArchives.Zip(
+                (contest.Abbr + "/contest.json", JsonSerializer.SerializeToUtf8Bytes(new { id = contest.Id })),
+                (contest.Abbr + "/problem01/problem.json", JsonSerializer.SerializeToUtf8Bytes(manifest))));
+            return Assert.Single(await service.PreviewAsync(actor, stream, Token));
+        }
+        var omitted = await Preview(new { id = problem.Id });
+        Assert.Null(omitted.Error);
+        Assert.Empty(omitted.Changes);
+        var row = await Preview(new { id = problem.Id, checkerId = 4 });
+        Assert.Null(row.Error);
+        var change = Assert.Single(row.Changes);
+        Assert.Contains(problem.Checker.Description, change.Before!);
+        Assert.Contains(await db.Checkers.Where(c => c.Id == 4).Select(c => c.Description).SingleAsync(Token), change.After!);
+        await service.SaveAsync(actor, row, Token);
+        Assert.Equal(4, await db.Problems.Where(p => p.Id == problem.Id).Select(p => p.CheckerId).SingleAsync(Token));
+        Assert.Empty((await Preview(new { id = problem.Id, checkerId = 4 })).Changes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnknownOrUnsupportedCheckerRejectsContest(bool exists)
+    {
+        var actor = await AdminAsync();
+        var contest = await site.AddContestAsync();
+        await using var scope = site.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
+        db.Attach(contest);
+        var problem = TestEntities.CreateProblem(contest);
+        db.Problems.Add(problem);
+        await db.SaveChangesAsync(Token);
+        int checkerId = exists ? problem.CheckerId : int.MaxValue;
+        using var stream = new MemoryStream(ProblemArchives.Zip(
+            (contest.Abbr + "/contest.json", JsonSerializer.SerializeToUtf8Bytes(new { id = contest.Id })),
+            (contest.Abbr + "/problem01/problem.json", JsonSerializer.SerializeToUtf8Bytes(new { id = problem.Id, checkerId, timeLimit = 4 }))));
+        var service = scope.ServiceProvider.GetRequiredService<MaterialImportService>();
+        var row = Assert.Single(await service.PreviewAsync(actor, stream, Token));
+        Assert.Contains(SiteResources.ImportUnsupportedChecker, row.Error!);
+        Assert.False(row.CanSave);
+    }
+
+    [Fact]
     public async Task UpdatesResultingOpenTestsAndLimitsWithoutChangingOtherData()
     {
         var actor = await AdminAsync();
@@ -90,6 +145,7 @@ public class MaterialImportUpdatesTests(ContestServiceFixture site) : IClassFixt
     [InlineData("output")]
     [InlineData("slowLimit")]
     [InlineData("open")]
+    [InlineData("checker")]
     public async Task ConcurrentChangesRejectTheWholeImport(string field)
     {
         var actor = await AdminAsync();
@@ -112,6 +168,7 @@ public class MaterialImportUpdatesTests(ContestServiceFixture site) : IClassFixt
         var tests = db.Tests.Where(t => t.ProblemId == problem.Id);
         switch (field)
         {
+            case "checker": await db.Problems.Where(p => p.Id == problem.Id).ExecuteUpdateAsync(s => s.SetProperty(p => p.CheckerId, 4), Token); break;
             case "input": await tests.ExecuteUpdateAsync(s => s.SetProperty(t => t.Input, "\t"u8.ToArray()), Token); break;
             case "output": await tests.ExecuteUpdateAsync(s => s.SetProperty(t => t.Output, "\t"u8.ToArray()), Token); break;
             case "open": await tests.ExecuteUpdateAsync(s => s.SetProperty(t => t.IsOpen, false), Token); break;

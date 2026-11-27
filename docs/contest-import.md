@@ -46,13 +46,35 @@ Problem parameters, Markdown statements, tests, `validator.cpp`, and files under
 
 ## Import tests
 
-Unless `testsComplete` is `false`, a nonempty `tests/` replaces the complete test set. A missing or empty directory preserves stored test IDs, bytes, activity, scores and comments; line-ending normalization does not alter retained tests. An explicit `openTestCount` can change their open flags. New problems without tests are created inactive. Only inactive problems can have an empty test set.
+Unless `testsComplete` is `false`, a nonempty `tests/` replaces the complete test set. A missing or empty directory preserves stored tests; an explicit `openTestCount` can change their open flags. New problems without tests are created inactive. Only inactive problems can have an empty test set.
 
 With `testsComplete: false`, supplied pairs must match stored tests by number, input and output, ignoring line-ending differences. A mismatch blocks that problem. The complete stored test set is retained; `openTestCount` is independent of the supplied subset. Partial archives cannot create problems.
 
 Each test has an `inputN.txt` and an `outputN.txt` with the same test number. Use numbers from 1 through 999. Leading zeros and gaps are allowed. Reject duplicate test numbers and missing partners. Replacement-set metadata must refer to supplied tests.
 
-Replacement input and output line endings are normalized before validation, solution runs, and saving. Line endings use CRLF by default; LF can be specified for the whole import. Other bytes are preserved; no final newline is added. Changing the choice discards validation and solution results for supplied tests. The validator retains its platform's line-ending requirements.
+Replacement input and output are normalized before validation, solution runs, and saving. Line endings use CRLF by default; LF can be specified for the whole import. An optional `testNormalization` object in `problem.json` configures each problem:
+
+```json
+"testNormalization": {
+  "lineEndings": "crlf",
+  "finalNewline": true,
+  "trimFinalEmptyLines": true,
+  "trimTrailingSpaces": true,
+  "collapseSpaces": true,
+  "removeTabs": false
+}
+```
+
+All Boolean options default to `false`. `lineEndings` accepts `crlf` or `lf` and overrides the import-wide choice; omission uses that choice. Without `testNormalization`, only line endings change. Single-contest import normalizes replacement test sets only.
+
+- `removeTabs` deletes all tab bytes, including between words or numbers.
+- `trimTrailingSpaces` removes ordinary spaces at every line end; `collapseSpaces` reduces consecutive ordinary spaces to one, including at line starts.
+- `trimFinalEmptyLines` removes extra empty lines at the file end, retaining one final newline. Lines containing spaces become empty only if `trimTrailingSpaces` is also enabled.
+- `finalNewline` adds a missing final newline, including to an empty file.
+
+CRLF, LF and CR define line boundaries before cleanup. Cleanup preserves these boundaries except for trimming final empty lines; the result uses the selected line endings. Other bytes are preserved.
+
+Changing the line-ending choice discards validation and solution results for supplied tests. The validator retains its platform's line-ending requirements.
 
 - `openTestCount` opens the first N tests in test-number order and closes the rest. It must be between 0 and the resulting number of tests; active problems require at least 1. If omitted, retained tests keep their open flags; a replacement set uses the previous open count, or 1 for a new problem.
 - `scores` maps test numbers to nonnegative scores. An omitted score is unset. Use an explicit `0` for a zero-point test.
@@ -90,4 +112,12 @@ Bulk material import updates open test flags from problem manifests matched by I
 
 Explicit positive `timeLimit`, `slowTimeLimit` and `memoryLimit` values update limits; omitted values are retained. Supplied test pairs update the exact input/output bytes only for tests that are open after applying the manifest. Tests are matched by number and must already exist; missing pairs and duplicate or unknown numbers block that contest. Omitted tests, test IDs, activity, scores, comments and judging history are retained.
 
-Each contest is saved atomically; concurrent changes invalidate its preview. Rejudging and rebuilding statement PDFs and test ZIPs are separate operations.
+An optional positive `checkerId` selects an existing supported checker; omission retains the current checker. Invalid or unsupported IDs block that contest.
+
+An explicit `testNormalization` applies to all resulting inputs and outputs of that problem, including closed and inactive tests, even when no test files are supplied. Bulk normalization defaults to CRLF when `lineEndings` is omitted.
+
+Each contest is saved atomically; concurrent changes invalidate its preview. Import does not rejudge submissions or change saved statement PDFs and test ZIPs.
+
+## Test format check
+
+The read-only check includes hidden contests, inactive problems, and closed and inactive tests. It compares each input and output with CRLF normalization and all cleanup options enabled, and groups findings by contest, problem, input/output and issue. Bytes outside `0x20`–`0x7E`, CR and LF are also reported, without decoding or changing their encoding. Findings may be intentional test content.
