@@ -50,6 +50,7 @@ public static class TestEntities
             Checker = checker ?? CreateChecker(),
             IsActive = true,
             TimeLimit = 1,
+            SlowTimeLimit = 1,
             MemoryLimit = 128,
             Tests = [],
             Submissions = [],

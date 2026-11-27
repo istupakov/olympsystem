@@ -2,7 +2,7 @@
 
 Import problems from a ZIP into an existing contest. One ZIP can contain new and existing problems. Each problem is saved in a separate transaction. See [import permissions](access-control.md#10-jury-administration-and-service-accounts).
 
-Include an optional UTF-8 `statement.md` beside `problem.json`, using the [Markdown statement format](problem-statements.md), regardless of the contest date.
+Include an optional UTF-8 `statement.md` beside `problem.json`, using the [Markdown statement format](problem-statements.md).
 
 ## Prepare the ZIP
 
@@ -46,13 +46,15 @@ Problem parameters, Markdown statements, tests, `validator.cpp`, and files under
 
 ## Import tests
 
-A nonempty `tests/` replaces the complete test set. A missing or empty directory preserves stored test IDs, bytes, flags, scores and comments; archive test options and line-ending normalization do not alter retained tests. New problems without tests are created inactive. Only inactive problems can have an empty test set.
+Unless `testsComplete` is `false`, a nonempty `tests/` replaces the complete test set. A missing or empty directory preserves stored test IDs, bytes, activity, scores and comments; line-ending normalization does not alter retained tests. An explicit `openTestCount` can change their open flags. New problems without tests are created inactive. Only inactive problems can have an empty test set.
 
-Each test has an `inputN.txt` and an `outputN.txt` with the same test number. Use numbers from 1 through 999. Leading zeros and gaps are allowed. Reject duplicate test numbers, missing partners, and test metadata that refers to absent tests.
+With `testsComplete: false`, supplied pairs must match stored tests by number, input and output, ignoring line-ending differences. A mismatch blocks that problem. The complete stored test set is retained; `openTestCount` is independent of the supplied subset. Partial archives cannot create problems.
 
-Supplied input and output line endings are normalized before validation, solution runs, and saving. Line endings use CRLF by default; LF can be specified for the whole import. Other bytes are preserved; no final newline is added. Changing the choice discards validation and solution results for supplied tests. The validator retains its platform's line-ending requirements.
+Each test has an `inputN.txt` and an `outputN.txt` with the same test number. Use numbers from 1 through 999. Leading zeros and gaps are allowed. Reject duplicate test numbers and missing partners. Replacement-set metadata must refer to supplied tests.
 
-- `openTestCount` specifies how many tests are open, starting from the lowest test number. It must be between zero and the size of the replacement set. The default is 1 for a nonempty set and 0 for an empty set.
+Replacement input and output line endings are normalized before validation, solution runs, and saving. Line endings use CRLF by default; LF can be specified for the whole import. Other bytes are preserved; no final newline is added. Changing the choice discards validation and solution results for supplied tests. The validator retains its platform's line-ending requirements.
+
+- `openTestCount` opens the first N tests in test-number order and closes the rest. It must be between 0 and the resulting number of tests; active problems require at least 1. If omitted, retained tests keep their open flags; a replacement set uses the previous open count, or 1 for a new problem.
 - `scores` maps test numbers to nonnegative scores. An omitted score is unset. Use an explicit `0` for a zero-point test.
 - `inactiveTests` lists disabled test numbers. Other tests are active.
 - `testComments` maps test numbers to comments.
@@ -77,3 +79,15 @@ An existing problem with identical resulting parameters, statement and tests, an
 An updated problem keeps its ID and submissions. Concurrent changes to the stored problem invalidate the prepared import. Problems absent from the ZIP are kept.
 
 Rejudging and publishing a replacement test ZIP are separate operations.
+
+## Bulk material import
+
+Use one directory per existing contest with its `contest.json`. Contests, problems and participants are matched by database ID. The import updates contest names, descriptions, Markdown statements, problem names from statement titles, saved standings, and participant names, statuses and roster names.
+
+Missing files or fields preserve saved data. Empty text files clear descriptions or statements, or delete saved standings; empty participant lists delete nobody. Roster members match by position; their count and any supplied account bindings must match the saved roster.
+
+Bulk material import updates open test flags from problem manifests matched by ID. `openTests` specifies the complete list of open test numbers and takes precedence over `openTestCount`; otherwise, the count rules above apply. Listed numbers must exist and must not repeat. Active problems require at least one open test. Omitting both fields preserves flags. Invalid settings block that contest.
+
+Explicit positive `timeLimit`, `slowTimeLimit` and `memoryLimit` values update limits; omitted values are retained. Supplied test pairs update the exact input/output bytes only for tests that are open after applying the manifest. Tests are matched by number and must already exist; missing pairs and duplicate or unknown numbers block that contest. Omitted tests, test IDs, activity, scores, comments and judging history are retained.
+
+Each contest is saved atomically; concurrent changes invalidate its preview. Rejudging and rebuilding statement PDFs and test ZIPs are separate operations.

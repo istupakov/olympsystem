@@ -39,7 +39,7 @@ public class ContestMaterialsTests(ContestServiceFixture site) : IClassFixture<C
         }
         using (var update = site.Services.CreateScope())
             await ImportAsync(update.ServiceProvider, contest.Id,
-                ProblemArchives.ProblemZip(name: "Новое имя", openTestCount: 0, scores: new() { [1] = 30, [2] = 70 }, id: id));
+                ProblemArchives.ProblemZip(name: "Новое имя", openTestCount: 1, scores: new() { [1] = 30, [2] = 70 }, id: id));
         using (var scope = site.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
@@ -81,7 +81,7 @@ public class ContestMaterialsTests(ContestServiceFixture site) : IClassFixture<C
         var old = await db.Contests.Where(x => x.Id == contest.Id).Select(x => x.TestZip!.Data).SingleAsync(cancellationToken: TestContext.Current.CancellationToken);
         int problemId = await db.Problems.Where(p => p.ContestId == contest.Id).Select(p => p.Id).SingleAsync(TestContext.Current.CancellationToken);
         var invalid = ProblemArchives.Zip(
-            ("A/problem.json", JsonSerializer.SerializeToUtf8Bytes(new { id = problemId, name = "Сохранено", openTestCount = 0 })),
+            ("A/problem.json", JsonSerializer.SerializeToUtf8Bytes(new { id = problemId, name = "Сохранено", openTestCount = 1 })),
             ("A/tests/input1.txt", [1]), ("A/tests/output1.txt", [2]),
             ("B/problem.json", "{\"number\":2,\"name\":\"Ошибка\",\"openTestCount\":0,\"checkerId\":999}"u8.ToArray()),
             ("B/tests/input1.txt", [3]), ("B/tests/output1.txt", [4]));

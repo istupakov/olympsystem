@@ -997,6 +997,8 @@
   <data name="StatementSectionsError" xml:space="preserve"><value>Input and output sections are required.</value></data>
   <data name="StatementMathError" xml:space="preserve"><value>Unsupported or invalid mathematical expression.</value></data>
   <data name="StatementQuoteError" xml:space="preserve"><value>Unrecognized quotation marks. Use explicit typographic quotes.</value></data>
+  <data name="StatementImageError" xml:space="preserve"><value>Missing or invalid image. Use a local PNG/JPEG file up to 5 MiB, 10,000 pixels per side and 25 million pixels in total.</value></data>
+  <data name="StatementSizeError" xml:space="preserve"><value>Statement Markdown, including embedded images, must not exceed 10 MiB in UTF-8.</value></data>
   <data name="StatementConstructError" xml:space="preserve"><value>Unsupported Markdown construct.</value></data>
   <data name="StatementPrintWarning" xml:space="preserve"><value>The statement is missing or invalid. The printable set contains a placeholder.</value></data>
   <data name="DownloadStatementTex" xml:space="preserve"><value>Download statements as TeX ZIP</value></data>
@@ -1028,7 +1030,7 @@
     <value>Import contest materials</value>
   </data>
   <data name="MaterialImportHelp" xml:space="preserve">
-    <value>ZIP in the export format: contest name in contest.json, description.html, problemNN/statement.md, tables/final.html or official.html, and participant names and statuses in participants.jsonl. Non-empty Markdown statements also update problem names from their headings. Records are matched by ID. Missing files or fields keep existing data; empty text files clear text or delete tables. Empty participant lists delete nobody. Other fields and files are ignored.</value>
+    <value>Update materials of existing contests by ID with a preview. Supplied test files update only tests that are open after import; PDFs and ZIPs are rebuilt separately.</value>
   </data>
   <data name="MaterialArchiveStructure" xml:space="preserve">
     <value>Each contest must have its own folder with contest.json.</value>
@@ -1049,13 +1051,7 @@
     <value>The participant does not belong to this contest or does not exist.</value>
   </data>
   <data name="MaterialInvalidField" xml:space="preserve">
-    <value>Invalid value for {0}. Names must be non-empty strings; statuses must be true or false.</value>
-  </data>
-  <data name="MaterialRegeneratePdf" xml:space="preserve">
-    <value>Replace the statement PDF with a generated one</value>
-  </data>
-  <data name="MaterialRegenerateHelp" xml:space="preserve">
-    <value>Generate a PDF for every selected contest from all active problems and active public examples, including unchanged statements. A PDF error prevents saving that contest.</value>
+    <value>Invalid value for {0}.</value>
   </data>
   <data name="MaterialPreview" xml:space="preserve">
     <value>Preview changes</value>
@@ -1074,9 +1070,6 @@
   </data>
   <data name="MaterialDeleted" xml:space="preserve">
     <value>Will be deleted</value>
-  </data>
-  <data name="MaterialGenerated" xml:space="preserve">
-    <value>PDF will be generated and saved</value>
   </data>
   <data name="MaterialUnchanged" xml:space="preserve">
     <value>No changes</value>
@@ -1197,9 +1190,16 @@
   <data name="IcpcResultsLastTime" xml:space="preserve">
     <value>Last solve, min</value>
   </data>
-  <data name="StatementImageError" xml:space="preserve"><value>Missing or invalid image. Use a local PNG/JPEG file up to 5 MiB, 10,000 pixels per side and 25 million pixels in total.</value></data>
-  <data name="StatementSizeError" xml:space="preserve"><value>Statement Markdown, including embedded images, must not exceed 10 MiB in UTF-8.</value></data>
   <data name="ExportOpenTests" xml:space="preserve"><value>Open tests</value></data>
   <data name="ExportAllTests" xml:space="preserve"><value>All tests</value></data>
+  <data name="MaterialRosterMismatch" xml:space="preserve"><value>The roster size or account bindings do not match.</value></data>
+  <data name="MaterialMemberName" xml:space="preserve"><value>Member name</value></data>
   <data name="ExportTestsHelp" xml:space="preserve"><value>TeX automatically includes active open tests needed to build statements. All tests includes open tests.</value></data>
+  <data name="ImportOpenCountInvalid" xml:space="preserve"><value>The number of open tests must be between 0 and the total number of tests; active problems require at least 1.</value></data>
+  <data name="ImportPartialNew" xml:space="preserve"><value>A partial test archive cannot create a problem. Export all tests.</value></data>
+  <data name="ImportPartialMismatch" xml:space="preserve"><value>Archived tests do not match the stored tests by number, input or output.</value></data>
+  <data name="ImportPartialRetained" xml:space="preserve"><value>The archive contains an incomplete test set. Existing test files and properties are retained; only the number of open tests can change.</value></data>
+  <data name="ImportOpenCountHelp" xml:space="preserve"><value>The first N tests in test number order are open. Active problems require at least one open test.</value></data>
+  <data name="MaterialOpenTestsInvalid" xml:space="preserve"><value>openTests must contain distinct positive test numbers that exist in this problem.</value></data>
+  <data name="MaterialTestMissing" xml:space="preserve"><value>The archive contains an unknown test number.</value></data>
 </root>

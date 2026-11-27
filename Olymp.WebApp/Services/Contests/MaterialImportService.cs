@@ -15,9 +15,9 @@ using Olymp.WebApp.Resources;
 
 namespace Olymp.WebApp.Services.Contests;
 
-public sealed record MaterialChange(string Name, string? Before, string? After, bool IsPdf = false)
+public sealed record MaterialChange(string Name, string? Before, string? After, bool IsTestData = false)
 {
-    public bool IsDeletion => !IsPdf && Before is not null && After is null;
+    public bool IsDeletion => !IsTestData && Before is not null && After is null;
 }
 
 public sealed class MaterialImportRow
@@ -25,7 +25,6 @@ public sealed class MaterialImportRow
     internal MaterialImportRow(ContestMaterials source) => Source = source;
     internal ContestMaterials Source { get; }
     internal string? Snapshot { get; set; }
-    internal byte[]? Pdf { get; set; }
     public int? ContestId => Source.ContestId;
     public string Name { get; internal set; } = "";
     public IReadOnlyList<MaterialChange> Changes { get; internal set; } = [];
@@ -35,9 +34,9 @@ public sealed class MaterialImportRow
 }
 
 public sealed class MaterialImportService(IDbContextFactory<OlympContext> factory, IAuthorizationService authorization,
-    StatementPdfService pdf, IOptions<ContestImportOptions> options)
+    IOptions<ContestImportOptions> options)
 {
-    public async Task<IReadOnlyList<MaterialImportRow>> PreviewAsync(ClaimsPrincipal actor, Stream archive, bool regeneratePdf,
+    public async Task<IReadOnlyList<MaterialImportRow>> PreviewAsync(ClaimsPrincipal actor, Stream archive,
         CancellationToken token = default)
     {
         await AuthorizeAsync(actor);
@@ -53,29 +52,17 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
             {
                 await using var db = await factory.CreateDbContextAsync(token);
                 await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
-                var contest = await LoadAsync(db, source, regeneratePdf, false, token)
+                var contest = await LoadAsync(db, source, false, token)
                     ?? throw new OperationValidationException(SiteResources.ImportUnknownId);
                 row.Name = contest.Name;
-                row.Snapshot = Snapshot(contest, source, regeneratePdf);
+                row.Snapshot = Snapshot(contest, source);
                 var changes = PrepareChanges(contest, source);
-                Apply(contest, source);
                 await transaction.CommitAsync(token);
-                if (regeneratePdf)
-                {
-                    using var tex = new MemoryStream();
-                    await StatementPrintService.WriteAsync(tex, contest, contest.Problems, true, token);
-                    tex.Position = 0;
-                    row.Pdf = await pdf.CompileAsync(tex, token);
-                    if (row.Pdf.LongLength > options.Value.MaxPdfBytes)
-                        throw new OperationValidationException(string.Format(SiteResources.ImportFileLimit, "statements.pdf"));
-                    changes.Add(new(SiteResources.Problems, null, null, IsPdf: true));
-                }
                 row.Changes = changes;
             }
             catch (Exception exception) when (exception is OperationValidationException or EncoderFallbackException)
             {
                 row.Error = exception is EncoderFallbackException ? SiteResources.MaterialTableEncoding : exception.Message;
-                row.Pdf = null;
             }
         }
         return rows;
@@ -87,17 +74,11 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
         if (!preview.CanSave || preview.Snapshot is null) throw new OperationValidationException(SiteResources.ImportValidationRequired);
         await using var db = await factory.CreateDbContextAsync(token);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
-        bool regeneratePdf = preview.Pdf is not null;
-        var contest = await LoadAsync(db, preview.Source, regeneratePdf, true, token);
-        if (contest is null || Snapshot(contest, preview.Source, regeneratePdf) != preview.Snapshot)
+        var contest = await LoadAsync(db, preview.Source, true, token);
+        if (contest is null || Snapshot(contest, preview.Source) != preview.Snapshot)
             throw new OperationValidationException(SiteResources.ImportStale);
         var previousTables = new[] { contest.FinalTable, contest.OfficialTable }.OfType<Blob>().ToArray();
         Apply(contest, preview.Source);
-        if (preview.Pdf is { } bytes)
-        {
-            if (contest.ProblemPdf is null) contest.ProblemPdf = new Blob { Data = bytes };
-            else contest.ProblemPdf.Data = bytes;
-        }
         await AuthorizeAsync(actor);
         await db.SaveChangesAsync(token);
         foreach (var old in previousTables.Where(b => b.Id != contest.FinalTableId && b.Id != contest.OfficialTableId).DistinctBy(b => b.Id))
@@ -108,7 +89,6 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
         await db.SaveChangesAsync(token);
         await transaction.CommitAsync(token);
         preview.Saved = true;
-        preview.Pdf = null;
     }
 
     private async Task AuthorizeAsync(ClaimsPrincipal actor)
@@ -117,31 +97,74 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
             throw new UnauthorizedAccessException();
     }
 
-    private static async Task<Contest?> LoadAsync(OlympContext db, ContestMaterials source, bool includeExamples, bool tracking, CancellationToken token)
+    private static async Task<Contest?> LoadAsync(OlympContext db, ContestMaterials source, bool tracking, CancellationToken token)
     {
-        var query = db.Contests.Where(c => c.Id == source.ContestId).Include(c => c.FinalTable).Include(c => c.OfficialTable).Include(c => c.ProblemPdf);
-        IQueryable<Contest> complete = includeExamples
-            ? query.Include(c => c.Problems).ThenInclude(p => p.Tests.Where(t => t.IsActive && t.IsOpen))
-            : query.Include(c => c.Problems);
-        if (source.Participants.Count != 0) complete = complete.Include(c => c.Competitors);
-        return await (tracking ? complete.AsTracking() : complete.AsNoTracking()).AsSplitQuery().SingleOrDefaultAsync(token);
+        var query = db.Contests.Where(c => c.Id == source.ContestId).Include(c => c.FinalTable).Include(c => c.OfficialTable)
+            .Include(c => c.Problems).AsQueryable();
+        if (source.Participants.Count != 0) query = query.Include(c => c.Competitors).ThenInclude(p => p.Members);
+        var contest = await (tracking ? query.AsTracking() : query.AsNoTracking()).AsSplitQuery().SingleOrDefaultAsync(token);
+        if (contest is null) return null;
+        var problems = contest.Problems.ToDictionary(p => p.Id);
+        foreach (var problem in problems.Values)
+        {
+            List<Test> initialTests = [];
+            db.Entry(problem).Collection(p => p.Tests).CurrentValue = initialTests;
+        }
+        int[] ids = [.. source.OpenTests.Keys.Union(source.Problems.Where(p => p.Value.Tests.Count != 0).Select(p => p.Key))];
+        if (ids.Length == 0) return contest;
+        var metadata = await db.Tests.AsNoTracking().Where(t => ids.Contains(t.ProblemId) && t.Problem.ContestId == contest.Id)
+            .Select(t => new { t.Id, t.ProblemId, t.Number, t.IsActive, t.IsOpen }).ToArrayAsync(token);
+        var tests = new Dictionary<int, Test>();
+        foreach (var item in metadata)
+        {
+            var problem = problems[item.ProblemId];
+            var test = new Test
+            {
+                Id = item.Id,
+                ProblemId = item.ProblemId,
+                Problem = problem,
+                Number = item.Number,
+                IsActive = item.IsActive,
+                IsOpen = item.IsOpen,
+                Input = [],
+                Output = []
+            };
+            problem.Tests.Add(test);
+            tests.Add(test.Id, test);
+        }
+        var payloadIds = new List<int>();
+        foreach (var problem in problems.Values)
+            if (source.Problems.TryGetValue(problem.Id, out var update) && update.Tests.Count != 0)
+            {
+                var open = source.OpenTests.TryGetValue(problem.Id, out var selection)
+                    ? OpenTestNumbers(problem, selection).ToHashSet() : [.. problem.Tests.Where(t => t.IsOpen).Select(t => t.Number)];
+                var supplied = update.Tests.Select(t => t.Number).ToHashSet();
+                payloadIds.AddRange(problem.Tests.Where(t => open.Contains(t.Number) && supplied.Contains(t.Number)).Select(t => t.Id));
+            }
+        if (payloadIds.Count != 0)
+            foreach (var payload in await db.Tests.AsNoTracking().Where(t => payloadIds.Contains(t.Id))
+                .Select(t => new { t.Id, t.Input, t.Output }).ToArrayAsync(token))
+            {
+                tests[payload.Id].Input = payload.Input;
+                tests[payload.Id].Output = payload.Output;
+            }
+        if (tracking)
+            foreach (var test in tests.Values) db.Entry(test).State = EntityState.Unchanged;
+        return contest;
     }
-
-    private static string Snapshot(Contest contest, ContestMaterials source, bool includeExamples)
+    private static string Snapshot(Contest contest, ContestMaterials source)
     {
         var data = JsonSerializer.SerializeToUtf8Bytes(new
         {
             contest.Name,
-            contest.StartTime,
+            contest.Abbr,
             contest.Description,
             contest.FinalTableId,
             contest.OfficialTableId,
-            contest.ProblemPdfId,
             Final = contest.FinalTable?.Data,
             Official = contest.OfficialTable?.Data,
-            Pdf = contest.ProblemPdf?.Data,
             Participants = source.Participants.Count == 0 ? null : contest.Competitors.OrderBy(p => p.Id)
-                .Select(p => new { p.Id, p.Name, p.IsApproved, p.IsOutOfCompetition, p.IsDisqualified }),
+                .Select(p => new { p.Id, p.Name, p.IsApproved, p.IsOutOfCompetition, p.IsDisqualified, p.MemberInfos, Members = p.Members.OrderBy(m => m.Id).Select(m => new { m.Id, m.Name }) }),
             Problems = contest.Problems.OrderBy(p => p.Id).Select(p => new
             {
                 p.Id,
@@ -149,9 +172,10 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
                 p.Number,
                 p.Name,
                 p.TimeLimit,
+                p.SlowTimeLimit,
                 p.MemoryLimit,
                 p.IsActive,
-                Tests = includeExamples ? p.Tests.OrderBy(t => t.Id).Select(t => new { t.Id, t.Number, t.Input, t.Output }) : null
+                Tests = source.OpenTests.ContainsKey(p.Id) || source.Problems.GetValueOrDefault(p.Id)?.Tests.Count > 0 ? p.Tests.OrderBy(t => t.Id).Select(t => new { t.Id, t.Number, t.Input, t.Output, t.IsOpen, t.IsActive }) : null
             })
         });
         return Convert.ToHexString(SHA256.HashData(data));
@@ -191,6 +215,36 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
             string? after = string.IsNullOrWhiteSpace(text) ? null : text;
             if (problem.Text != after) changes.Add(new($"{problem.NameWithNumber} · ID {id}", problem.Text, after));
         }
+        foreach (var (id, selection) in source.OpenTests)
+        {
+            var problem = contest.Problems.SingleOrDefault(p => p.Id == id)
+                ?? throw new OperationValidationException($"ID {id}: {SiteResources.MaterialProblemOwnership}");
+            int[] before = [.. problem.Tests.Where(t => t.IsOpen).Select(t => t.Number).Order()];
+            int[] after = OpenTestNumbers(problem, selection);
+            if (!before.SequenceEqual(after)) changes.Add(new($"{problem.NameWithNumber} · {SiteResources.StaffOpenTests}",
+                before.Length == 0 ? "–" : string.Join(", ", before), after.Length == 0 ? "–" : string.Join(", ", after)));
+        }
+        foreach (var (id, update) in source.Problems)
+        {
+            var problem = contest.Problems.SingleOrDefault(p => p.Id == id)
+                ?? throw new OperationValidationException($"ID {id}: {SiteResources.MaterialProblemOwnership}");
+            AddLimit(SiteResources.TimeLimit, problem.TimeLimit, update.TimeLimit);
+            AddLimit(SiteResources.ImportSlowTimeLimit, problem.SlowTimeLimit, update.SlowTimeLimit);
+            AddLimit(SiteResources.MemoryLimit, problem.MemoryLimit, update.MemoryLimit);
+            if (update.Tests.Any(t => problem.Tests.All(saved => saved.Number != t.Number)))
+                throw new OperationValidationException($"{problem.NameWithNumber}: {SiteResources.MaterialTestMissing}");
+            var open = source.OpenTests.TryGetValue(id, out var selection)
+                ? OpenTestNumbers(problem, selection).ToHashSet() : [.. problem.Tests.Where(t => t.IsOpen).Select(t => t.Number)];
+            int[] changed = [.. update.Tests.Where(t => open.Contains(t.Number) && problem.Tests.Any(saved => saved.Number == t.Number
+                && (!saved.Input.AsSpan().SequenceEqual(t.Input) || !saved.Output.AsSpan().SequenceEqual(t.Output)))).Select(t => t.Number)];
+            if (changed.Length != 0)
+                changes.Add(new($"{problem.NameWithNumber} · {SiteResources.ImportChangedTests}: {string.Join(", ", changed)}", null, null, IsTestData: true));
+            void AddLimit(string label, int before, int? after)
+            {
+                if (after.HasValue && before != after.Value)
+                    changes.Add(new($"{problem.NameWithNumber} · {label}", before.ToString(), after.Value.ToString()));
+            }
+        }
         var renamedParticipants = source.Participants.Where(p => p.Name is not null).ToDictionary(p => p.Id, p => p.Name!);
         var finalParticipantNames = source.Participants.Count == 0 ? null : contest.Competitors.ToLookup(
             p => renamedParticipants.GetValueOrDefault(p.Id) ?? p.Name, StringComparer.OrdinalIgnoreCase);
@@ -204,6 +258,19 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
                 if (finalParticipantNames![participantName].Any(p => p.Id != item.Id))
                     throw new OperationValidationException(SiteResources.TeamNameAlreadyRegistered);
                 changes.Add(new($"{label} · {SiteResources.StaffName}", participant.Name, participantName));
+            }
+            if (item.Members is { } members)
+            {
+                var current = AdminParticipantService.ReadRoster(participant);
+                if (members.Count != current.Count || members.Where((m, i) => m.HasUserId && m.UserId != current[i].Id).Any())
+                    throw new OperationValidationException($"{label}: {SiteResources.MaterialRosterMismatch}");
+                foreach (var (index, member) in members.Index())
+                {
+                    if (string.IsNullOrWhiteSpace(member.Name) || member.Name.Contains(';'))
+                        throw new OperationValidationException(string.Format(SiteResources.MaterialInvalidField, "members.name"));
+                    if (member.Name != current[index].Name)
+                        changes.Add(new($"{label} · {SiteResources.MaterialMemberName} {index + 1}", current[index].Name, member.Name));
+                }
             }
             AddFlag(SiteResources.StaffApproval, participant.IsApproved, item.IsApproved);
             AddFlag(SiteResources.StaffUnofficial, participant.IsOutOfCompetition, item.IsOutOfCompetition);
@@ -219,8 +286,44 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
         return changes;
     }
 
+    private static int[] OpenTestNumbers(Problem problem, OpenTestMaterials selection)
+    {
+        if (selection.Numbers is { } numbers)
+        {
+            if (numbers.Any(number => problem.Tests.All(t => t.Number != number)))
+                throw new OperationValidationException($"{problem.NameWithNumber}: {SiteResources.MaterialOpenTestsInvalid}");
+            if (problem.IsActive && numbers.Count == 0)
+                throw new OperationValidationException($"{problem.NameWithNumber}: {SiteResources.ImportOpenCountInvalid}");
+            return [.. numbers.Order()];
+        }
+        int count = selection.Count!.Value;
+        if (count < (problem.IsActive ? 1 : 0) || count > problem.Tests.Count)
+            throw new OperationValidationException($"{problem.NameWithNumber}: {SiteResources.ImportOpenCountInvalid}");
+        return [.. problem.Tests.OrderBy(t => t.Number).Take(count).Select(t => t.Number)];
+    }
+
     private static void Apply(Contest contest, ContestMaterials source)
     {
+        foreach (var (id, selection) in source.OpenTests)
+        {
+            var problem = contest.Problems.Single(p => p.Id == id);
+            var numbers = OpenTestNumbers(problem, selection).ToHashSet();
+            foreach (var test in problem.Tests) test.IsOpen = numbers.Contains(test.Number);
+        }
+        foreach (var (id, update) in source.Problems)
+        {
+            var problem = contest.Problems.Single(p => p.Id == id);
+            if (update.TimeLimit.HasValue) problem.TimeLimit = update.TimeLimit.Value;
+            if (update.SlowTimeLimit.HasValue) problem.SlowTimeLimit = update.SlowTimeLimit.Value;
+            if (update.MemoryLimit.HasValue) problem.MemoryLimit = update.MemoryLimit.Value;
+            foreach (var supplied in update.Tests)
+            {
+                var test = problem.Tests.Single(t => t.Number == supplied.Number);
+                if (!test.IsOpen) continue;
+                test.Input = supplied.Input;
+                test.Output = supplied.Output;
+            }
+        }
         if (source.Name is { } name) contest.Name = name;
         foreach (var (path, text) in source.Files)
         {
@@ -245,6 +348,12 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
         foreach (var item in source.Participants)
         {
             var participant = contest.Competitors.Single(p => p.Id == item.Id);
+            if (item.Members is { } members)
+            {
+                var current = AdminParticipantService.ReadRoster(participant);
+                if (members.Where((m, i) => m.Name != current[i].Name).Any())
+                    participant.MemberInfos = AdminParticipantService.WriteRoster([.. members.Select((m, i) => (m.Name, current[i].Id))]);
+            }
             if (item.Name is { } participantName) participant.Name = participantName;
             if (item.IsApproved is bool approved) participant.IsApproved = approved;
             if (item.IsOutOfCompetition is bool unofficial) participant.IsOutOfCompetition = unofficial;

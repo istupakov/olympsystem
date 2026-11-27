@@ -34,7 +34,7 @@ public partial class ContestImportPageTests
         problem.MemoryLimit = 256;
         problem.SlowTimeLimit = 1;
         problem.Text = Olymp.Tests.Statements.StatementTests.Source;
-        problem.Tests.Add(new() { Problem = problem, Number = 2, IsActive = true, Input = "old"u8.ToArray(), Output = [] });
+        problem.Tests.Add(new() { Problem = problem, Number = 2, IsOpen = true, IsActive = true, Input = "old"u8.ToArray(), Output = [] });
         db.Problems.Add(problem);
         await db.SaveChangesAsync(Token);
         string source = problem.Text.Replace("Двоичная строка", "Новая задача", StringComparison.Ordinal);

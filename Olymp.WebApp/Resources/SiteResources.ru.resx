@@ -997,6 +997,8 @@
   <data name="StatementSectionsError" xml:space="preserve"><value>Требуются разделы формата входных и выходных данных.</value></data>
   <data name="StatementMathError" xml:space="preserve"><value>Неподдерживаемая или некорректная формула.</value></data>
   <data name="StatementQuoteError" xml:space="preserve"><value>Не удалось распознать кавычки. Используйте явные типографические кавычки.</value></data>
+  <data name="StatementImageError" xml:space="preserve"><value>Рисунок отсутствует или некорректен. Используйте локальный PNG/JPEG размером до 5 МиБ, до 10 000 пикселей по каждой стороне и до 25 миллионов пикселей всего.</value></data>
+  <data name="StatementSizeError" xml:space="preserve"><value>Markdown условия вместе со встроенными рисунками не должен превышать 10 МиБ в UTF-8.</value></data>
   <data name="StatementConstructError" xml:space="preserve"><value>Неподдерживаемая конструкция Markdown.</value></data>
   <data name="StatementPrintWarning" xml:space="preserve"><value>Условие отсутствует или некорректно. В печатном комплекте будет заглушка.</value></data>
   <data name="DownloadStatementTex" xml:space="preserve"><value>Скачать условия в TeX ZIP</value></data>
@@ -1028,7 +1030,7 @@
     <value>Импорт материалов олимпиад</value>
   </data>
   <data name="MaterialImportHelp" xml:space="preserve">
-    <value>ZIP в формате экспорта: название олимпиады в contest.json, description.html, problemNN/statement.md, tables/final.html или official.html, имена и статусы участников в participants.jsonl. Непустые Markdown-условия также обновляют имена задач из заголовков. Записи сопоставляются по ID. Отсутствующие файлы и поля сохраняют данные; пустые текстовые файлы очищают текст или удаляют таблицы. Пустой список участников никого не удаляет. Остальные поля и файлы игнорируются.</value>
+    <value>Обновление материалов существующих соревнований по ID с предпросмотром изменений. Из файлов тестов обновляются только открытые после импорта; PDF и ZIP пересобираются отдельно.</value>
   </data>
   <data name="MaterialArchiveStructure" xml:space="preserve">
     <value>Каждая олимпиада должна находиться в отдельной папке с contest.json.</value>
@@ -1049,13 +1051,7 @@
     <value>Участник не принадлежит этой олимпиаде или не существует.</value>
   </data>
   <data name="MaterialInvalidField" xml:space="preserve">
-    <value>Некорректное значение поля {0}. Имя должно быть непустой строкой, статус – true или false.</value>
-  </data>
-  <data name="MaterialRegeneratePdf" xml:space="preserve">
-    <value>Заменить PDF условий на сгенерированный</value>
-  </data>
-  <data name="MaterialRegenerateHelp" xml:space="preserve">
-    <value>Сформировать PDF для каждой выбранной олимпиады из всех активных задач и активных открытых примеров, включая неизменённые условия. Ошибка PDF отменяет сохранение этой олимпиады.</value>
+    <value>Некорректное значение поля {0}.</value>
   </data>
   <data name="MaterialPreview" xml:space="preserve">
     <value>Посмотреть изменения</value>
@@ -1074,9 +1070,6 @@
   </data>
   <data name="MaterialDeleted" xml:space="preserve">
     <value>Будет удалено</value>
-  </data>
-  <data name="MaterialGenerated" xml:space="preserve">
-    <value>PDF будет сгенерирован и сохранён</value>
   </data>
   <data name="MaterialUnchanged" xml:space="preserve">
     <value>Без изменений</value>
@@ -1197,9 +1190,16 @@
   <data name="IcpcResultsLastTime" xml:space="preserve">
     <value>Последняя задача, мин</value>
   </data>
-  <data name="StatementImageError" xml:space="preserve"><value>Рисунок отсутствует или некорректен. Используйте локальный PNG/JPEG размером до 5 МиБ, до 10 000 пикселей по каждой стороне и до 25 миллионов пикселей всего.</value></data>
-  <data name="StatementSizeError" xml:space="preserve"><value>Markdown условия вместе со встроенными рисунками не должен превышать 10 МиБ в UTF-8.</value></data>
   <data name="ExportOpenTests" xml:space="preserve"><value>Открытые тесты</value></data>
   <data name="ExportAllTests" xml:space="preserve"><value>Все тесты</value></data>
+  <data name="MaterialRosterMismatch" xml:space="preserve"><value>Количество участников или привязки аккаунтов в составе команды не совпадают.</value></data>
+  <data name="MaterialMemberName" xml:space="preserve"><value>Имя участника</value></data>
   <data name="ExportTestsHelp" xml:space="preserve"><value>TeX автоматически включает активные открытые тесты, необходимые для сборки условий. «Все тесты» включает и открытые тесты.</value></data>
+  <data name="ImportOpenCountInvalid" xml:space="preserve"><value>Количество открытых тестов должно быть от 0 до общего количества тестов; для активных задач – минимум 1.</value></data>
+  <data name="ImportPartialNew" xml:space="preserve"><value>Неполный архив тестов не позволяет создать задачу. Экспортируйте все тесты.</value></data>
+  <data name="ImportPartialMismatch" xml:space="preserve"><value>Тесты в архиве не совпадают с сохранёнными по номеру, входу или ответу.</value></data>
+  <data name="ImportPartialRetained" xml:space="preserve"><value>Архив содержит неполный набор тестов. Существующие файлы и свойства тестов сохраняются; можно изменить только количество открытых.</value></data>
+  <data name="ImportOpenCountHelp" xml:space="preserve"><value>Открыты первые N тестов по порядку номеров. У активных задач минимум один тест должен быть открытым.</value></data>
+  <data name="MaterialOpenTestsInvalid" xml:space="preserve"><value>openTests должен содержать неповторяющиеся положительные номера существующих тестов задачи.</value></data>
+  <data name="MaterialTestMissing" xml:space="preserve"><value>В архиве указан неизвестный номер теста.</value></data>
 </root>

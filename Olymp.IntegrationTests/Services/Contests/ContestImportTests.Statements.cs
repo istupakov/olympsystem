@@ -56,7 +56,7 @@ public partial class ContestImportTests
             ("A/statement.md", Encoding.UTF8.GetBytes(Markdown))));
         // Invalid JSON metadata is rejected before applying partial-update semantics.
         Assert.NotNull(preview.Rows[0].Source.Error);
-        preview = await PrepareAsync(service, setup.Actor, contest.Id, Package(new { id, name = "JSON title", openTestCount = 999, inactiveTests = OmittedTestNumbers }, false,
+        preview = await PrepareAsync(service, setup.Actor, contest.Id, Package(new { id, name = "JSON title", inactiveTests = OmittedTestNumbers }, false,
             ("A/statement.md", Encoding.UTF8.GetBytes(Markdown))));
         row = preview.Rows[0];
         Assert.Empty(row.Errors);
