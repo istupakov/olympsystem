@@ -989,10 +989,14 @@
   <data name="StatementPreview" xml:space="preserve"><value>Предпросмотр условия</value></data>
   <data name="StatementSource" xml:space="preserve"><value>Исходный Markdown</value></data>
   <data name="StatementDiagnostic" xml:space="preserve"><value>Строка {0}: {1}</value></data>
+  <data name="StatementDiagnosticAtColumn" xml:space="preserve"><value>Строка {0}, столбец {1}: {2}</value></data>
+  <data name="StatementDiagnosticQuotedText" xml:space="preserve"><value>{0} Текст в кавычках: «{1}»</value></data>
+  <data name="StatementUnpairedQuoteError" xml:space="preserve"><value>Не найдена парная кавычка. Используйте явные типографические кавычки.</value></data>
   <data name="StatementTitleError" xml:space="preserve"><value>В начале требуется заголовок первого уровня с обычным текстом.</value></data>
   <data name="StatementSectionError" xml:space="preserve"><value>Недопустимый, повторный или неверно расположенный раздел.</value></data>
   <data name="StatementSectionsError" xml:space="preserve"><value>Требуются разделы формата входных и выходных данных.</value></data>
   <data name="StatementMathError" xml:space="preserve"><value>Неподдерживаемая или некорректная формула.</value></data>
+  <data name="StatementQuoteError" xml:space="preserve"><value>Не удалось распознать кавычки. Используйте явные типографические кавычки.</value></data>
   <data name="StatementConstructError" xml:space="preserve"><value>Неподдерживаемая конструкция Markdown.</value></data>
   <data name="StatementPrintWarning" xml:space="preserve"><value>Условие отсутствует или некорректно. В печатном комплекте будет заглушка.</value></data>
   <data name="DownloadStatementTex" xml:space="preserve"><value>Скачать условия в TeX ZIP</value></data>
@@ -1193,4 +1197,9 @@
   <data name="IcpcResultsLastTime" xml:space="preserve">
     <value>Последняя задача, мин</value>
   </data>
+  <data name="StatementImageError" xml:space="preserve"><value>Рисунок отсутствует или некорректен. Используйте локальный PNG/JPEG размером до 5 МиБ, до 10 000 пикселей по каждой стороне и до 25 миллионов пикселей всего.</value></data>
+  <data name="StatementSizeError" xml:space="preserve"><value>Markdown условия вместе со встроенными рисунками не должен превышать 10 МиБ в UTF-8.</value></data>
+  <data name="ExportOpenTests" xml:space="preserve"><value>Открытые тесты</value></data>
+  <data name="ExportAllTests" xml:space="preserve"><value>Все тесты</value></data>
+  <data name="ExportTestsHelp" xml:space="preserve"><value>TeX автоматически включает активные открытые тесты, необходимые для сборки условий. «Все тесты» включает и открытые тесты.</value></data>
 </root>

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +17,75 @@ namespace Olymp.IntegrationTests.Services.Contests;
 
 public partial class ContestExportTests
 {
+    [Fact]
+    public async Task EmptyJsonLinesAreOmittedFromSingleAndGlobalArchives()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var contest = await site.AddContestAsync();
+        using var scope = site.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
+        db.Attach(contest);
+        var problem = TestEntities.CreateProblem(contest);
+        db.Problems.Add(problem);
+        await db.SaveChangesAsync(token);
+        var service = scope.ServiceProvider.GetRequiredService<ContestExportService>();
+        foreach (int? contestId in new int?[] { contest.Id, null })
+        {
+            var files = await ReadAsync(service, contestId, ContestExportOptions.All);
+            string root = contest.Abbr + "/";
+            Assert.Contains(root + "contest.json", files.Keys);
+            Assert.Contains(root + "problem01/problem.json", files.Keys);
+            Assert.DoesNotContain(files.Keys, path => path.StartsWith(root, StringComparison.Ordinal) && path.EndsWith(".jsonl", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false, true, 1)]
+    [InlineData(false, true, false, 2)]
+    [InlineData(true, true, true, 3)]
+    public async Task TexReferencesOriginalOpenTestNumbersWithoutDuplicatingFiles(bool all, bool open, bool tex, int expected)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var contest = await site.AddContestAsync();
+        using var scope = site.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
+        db.Attach(contest);
+        var problem = TestEntities.CreateProblem(contest, 9);
+        problem.Text = Olymp.Tests.Statements.StatementTests.Source;
+        foreach (int number in new[] { 2, 7, 12 })
+            problem.Tests.Add(new Test
+            {
+                Problem = problem,
+                Number = number,
+                IsActive = number != 7,
+                IsOpen = number != 12,
+                Input = Encoding.UTF8.GetBytes("input " + number),
+                Output = "answer"u8.ToArray()
+            });
+        db.Problems.Add(problem);
+        await db.SaveChangesAsync(token);
+        var service = scope.ServiceProvider.GetRequiredService<ContestExportService>();
+        var export = await service.ExportAsync(contest.Id, new(Tests: all, OpenTests: open, Tex: tex), token);
+        await using (export.Stream)
+        using (var archive = new System.IO.Compression.ZipArchive(export.Stream))
+        {
+            using var manifestStream = archive.GetEntry(contest.Abbr + "/problem09/problem.json")!.Open();
+            using var manifest = await JsonDocument.ParseAsync(manifestStream, cancellationToken: token);
+            if (all) Assert.False(manifest.RootElement.TryGetProperty("testsComplete", out _));
+            else Assert.False(manifest.RootElement.GetProperty("testsComplete").GetBoolean());
+            Assert.Equal(expected * 2, archive.Entries.Count(e => e.FullName.Contains("/tests/", StringComparison.Ordinal)));
+            Assert.Equal(archive.Entries.Count, archive.Entries.Select(e => e.FullName).Distinct().Count());
+            Assert.DoesNotContain(archive.Entries, e => e.FullName.Contains("/samples/", StringComparison.Ordinal));
+            if (tex)
+            {
+                using var reader = new StreamReader(archive.GetEntry(contest.Abbr + "/tex/problem09.tex")!.Open());
+                string text = await reader.ReadToEndAsync(token);
+                Assert.Contains("\\exmpfile{../problem09/tests/input002.txt}{../problem09/tests/output002.txt}", text);
+                Assert.DoesNotContain("input007", text);
+            }
+        }
+    }
+
     [Fact]
     public async Task OptionsIndependentlySelectFilesAndBasicArchiveRoundTripsMaterials()
     {
@@ -57,9 +127,10 @@ public partial class ContestExportTests
         var cases = new (ContestExportOptions Options, string[] Additional)[] {
             (new(Tables: true), [root + "tables/final.html", root + "tables/official.html"]),
             (new(Markdown: true), [task + "statement.md"]),
+            (new(OpenTests: true), [task + "tests/input001.txt", task + "tests/output001.txt"]),
             (new(Tests: true), [task + "tests/input001.txt", task + "tests/output001.txt"]),
-            (new(Participants: true), [root + "participants.jsonl"]),
-            (new(ResultsAndMessages: true), [root + "results.jsonl", root + "messages.jsonl"]),
+            (new(Participants: true), []),
+            (new(ResultsAndMessages: true), []),
             (new(ReferenceSolutions: true), [task + "solutions/main.cpp", task + "validator.cpp"]),
             (new(JurySolutions: true), [task + "jury-solutions/solutions.jsonl", .. new[] { reference, validator }.Select(s => task + "jury-solutions/" + Convert.ToHexStringLower(SHA256.HashData(s.SourceCode)) + compiler.SourceExtension)]),
             (new(TestZip: true), [root + "published-tests.zip"]),
@@ -72,10 +143,11 @@ public partial class ContestExportTests
         }
         var tex = await ReadAsync(service, contest.Id, new(Tex: true));
         Assert.Contains(root + "tex/problem07.tex", tex.Keys);
-        Assert.Contains(root + "tex/samples/problem07-1.in", tex.Keys);
+        Assert.Contains(task + "tests/input001.txt", tex.Keys);
         Assert.DoesNotContain(root + "tex/warnings.txt", tex.Keys);
         Assert.Contains("\\input{problem07.tex}", Encoding.UTF8.GetString(tex[root + "tex/statements.tex"]));
-        Assert.DoesNotContain(tex.Keys, p => p.StartsWith(task + "tests/", StringComparison.Ordinal));
+        Assert.DoesNotContain(tex.Keys, p => p.Contains("/samples/", StringComparison.Ordinal));
+        Assert.Contains("../problem07/tests/input001.txt", Encoding.UTF8.GetString(tex[root + "tex/problem07.tex"]));
         using var problemZip = new MemoryStream(ProblemArchives.Zip([.. (await ReadAsync(service, contest.Id, new(Tests: true, ReferenceSolutions: true))).Select(f => (f.Key, f.Value))]));
         var package = await ProblemArchive.ReadAsync(problemZip, new(), token);
         Assert.Equal(problem.Id, Assert.Single(package.Problems).Manifest.Id);
@@ -84,7 +156,7 @@ public partial class ContestExportTests
     }
 
     [Fact]
-    public async Task TexIsSkippedWithoutActiveStatementsAndUsesOriginalNumbersAcrossGlobalExport()
+    public async Task TexIncludesAllProblemsAndUsesOriginalNumbersAcrossGlobalExport()
     {
         var empty = await site.AddContestAsync();
         var populated = await site.AddContestAsync();
@@ -103,7 +175,9 @@ public partial class ContestExportTests
         db.Problems.AddRange(inactive, whitespace, missing, supplied);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         var files = await ReadAsync(scope.ServiceProvider.GetRequiredService<ContestExportService>(), null, new(Tex: true));
-        Assert.DoesNotContain(files.Keys, p => p.StartsWith(empty.Abbr + "/tex/", StringComparison.Ordinal));
+        Assert.Contains(empty.Abbr + "/tex/problem01.tex", files.Keys);
+        Assert.Contains(empty.Abbr + "/tex/problem02.tex", files.Keys);
+        Assert.DoesNotContain("\\input{problem01.tex}", Encoding.UTF8.GetString(files[empty.Abbr + "/tex/statements.tex"]));
         Assert.Contains(populated.Abbr + "/tex/problem02.tex", files.Keys);
         Assert.Contains(populated.Abbr + "/tex/problem07.tex", files.Keys);
         Assert.Contains(populated.Abbr + "/tex/warnings.txt", files.Keys);

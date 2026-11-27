@@ -54,7 +54,15 @@
                 @if (row.Saved) { <span class="badge text-bg-success">@SiteResources.StaffSaved</span> }
             </div>
             <div class="card-body">
-                @if (row.Error is not null) { <p class="text-danger mb-0" role="alert">@row.Error</p> }
+                @if (row.Error is not null)
+                {
+                    <p class="text-danger mb-0" role="alert">
+                        @foreach (string line in row.Error.Split('\n'))
+                        {
+                            <span class="d-block">@line</span>
+                        }
+                    </p>
+                }
                 else if (row.Changes.Count == 0) { <p class="mb-0">@SiteResources.MaterialUnchanged</p> }
                 @foreach (var change in row.Changes)
                 {

@@ -159,12 +159,15 @@ public sealed partial class ContestExportService(IDbContextFactory<OlympContext>
 
     private static async Task WriteJsonLinesAsync<T>(ZipArchive archive, string path, IAsyncEnumerable<T> records, CancellationToken token)
     {
+        await using var enumerator = records.GetAsyncEnumerator(token);
+        if (!await enumerator.MoveNextAsync()) return;
         await using var stream = archive.CreateEntry(path).Open();
-        await foreach (var record in records.WithCancellation(token))
+        do
         {
-            await JsonSerializer.SerializeAsync(stream, record, JsonLineOptions, token);
+            await JsonSerializer.SerializeAsync(stream, enumerator.Current, JsonLineOptions, token);
             await stream.WriteAsync("\n"u8.ToArray(), token);
         }
+        while (await enumerator.MoveNextAsync());
     }
 
     private static Task WriteTextAsync(ZipArchive archive, string path, string text, CancellationToken token) =>
@@ -180,9 +183,25 @@ public sealed partial class ContestExportService(IDbContextFactory<OlympContext>
     {
         string root = contest.Abbr + "/";
         var participants = db.Competitors.AsNoTracking().Where(item => item.ContestId == contest.Id && !item.IsHidden);
-        if (options.Participants) await WriteJsonLinesAsync(archive, root + "participants.jsonl", participants.OrderBy(item => item.Id)
-            .Select(item => new { item.Id, item.Name, item.IsApproved, item.IsOutOfCompetition, item.IsDisqualified })
-            .AsAsyncEnumerable(), token);
+        if (options.Participants)
+        {
+            var teams = await participants.Include(p => p.Members).OrderBy(p => p.Id).ToListAsync(token);
+            async IAsyncEnumerable<object> Records()
+            {
+                foreach (var team in teams)
+                    yield return new
+                    {
+                        team.Id,
+                        team.Name,
+                        team.IsApproved,
+                        team.IsOutOfCompetition,
+                        team.IsDisqualified,
+                        Members = AdminParticipantService.ReadRoster(team).Select(m => new { m.Name, UserId = m.Id })
+                    };
+                await Task.CompletedTask;
+            }
+            await WriteJsonLinesAsync(archive, root + "participants.jsonl", Records(), token);
+        }
         if (!options.ResultsAndMessages) return;
         await WriteJsonLinesAsync(archive, root + "messages.jsonl", db.Messages.AsNoTracking()
             .Where(item => item.ContestId == contest.Id && (item.UserId == null || participants.Any(participant => participant.Id == item.UserId)))
@@ -213,11 +232,18 @@ public sealed partial class ContestExportService(IDbContextFactory<OlympContext>
         var comments = tests.Where(item => !string.IsNullOrEmpty(item.Comment)).ToDictionary(item => item.Number, item => item.Comment!);
         await WriteJsonAsync(archive, root + "problem.json", new ExportedProblem(
             problem.Id, problem.Number, problem.Name, problem.TimeLimit, problem.SlowTimeLimit, problem.MemoryLimit, problem.CheckerId,
-            problem.IsActive, openTestCount, openTests.Length == openTestCount ? null : openTests,
+            problem.IsActive, options.Tests ? null : false, openTestCount, openTests.Length == openTestCount ? null : openTests,
             scores.Count == 0 ? null : scores, inactive.Length == 0 ? null : inactive, comments.Count == 0 ? null : comments), token);
-        if (options.Markdown && problem.Text is not null)
-            await WriteTextAsync(archive, root + "statement.md", problem.Text, token);
-        if (options.Tests) await foreach (var test in db.Tests.AsNoTracking().Where(item => item.ProblemId == problemId).OrderBy(item => item.Number)
+        if ((options.Markdown || options.Tex) && problem.Text is not null)
+        {
+            var document = StatementDocument.Parse(problem.Text);
+            foreach (var image in document.Images)
+                await WriteBytesAsync(archive, root + image.Filename, image.Data, token);
+            if (options.Markdown)
+                await WriteTextAsync(archive, root + "statement.md", document.MarkdownWithImageFiles(), token);
+        }
+        await foreach (var test in db.Tests.AsNoTracking().Where(item => item.ProblemId == problemId
+            && (options.Tests || (options.OpenTests && item.IsOpen) || (options.Tex && item.IsOpen && item.IsActive))).OrderBy(item => item.Number)
             .Select(item => new { item.Number, item.Input, item.Output }).AsAsyncEnumerable().WithCancellation(token))
         {
             string number = test.Number.ToString("D3", CultureInfo.InvariantCulture);
@@ -303,7 +329,8 @@ public sealed partial class ContestExportService(IDbContextFactory<OlympContext>
     }
 
     private sealed record ExportedProblem(int Id, int Number, string Name, int TimeLimit, int SlowTimeLimit, int MemoryLimit,
-        int CheckerId, bool IsActive, int OpenTestCount,
+        int CheckerId, bool IsActive,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? TestsComplete, int OpenTestCount,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? OpenTests,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<int, int>? Scores,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? InactiveTests,

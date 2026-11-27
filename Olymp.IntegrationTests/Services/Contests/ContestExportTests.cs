@@ -202,7 +202,8 @@ public partial class ContestExportTests(ContestServiceFixture site) : IClassFixt
         var participants = Lines(files, root + "participants.jsonl");
         Assert.Equal(participant.Name, participants[0].GetProperty("name").GetString());
         Assert.Equal([participant.Id, noSubmissions.Id], participants.Select(item => item.GetProperty("id").GetInt32()));
-        Assert.Equal(5, participants[0].EnumerateObject().Count());
+        Assert.Equal(6, participants[0].EnumerateObject().Count());
+        Assert.Empty(participants[0].GetProperty("members").EnumerateArray());
         Assert.Equal(new[] { privateMessage.Id, announcement.Id, clarification.Id }.Order(), Lines(files, root + "messages.jsonl").Select(item => item.GetProperty("id").GetInt32()));
         var results = Lines(files, root + "results.jsonl");
         Assert.Equal([start.Id, end.Id], results.Select(item => item.GetProperty("submissionId").GetInt32()));
@@ -246,9 +247,9 @@ public partial class ContestExportTests(ContestServiceFixture site) : IClassFixt
         var all = await ReadAsync(service, null);
         Assert.Contains(first.Abbr + "/contest.json", all.Keys);
         Assert.Contains(second.Abbr + "/contest.json", all.Keys);
-        Assert.Empty(all[second.Abbr + "/results.jsonl"]);
-        Assert.Empty(all[second.Abbr + "/messages.jsonl"]);
-        Assert.Empty(all[second.Abbr + "/participants.jsonl"]);
+        Assert.DoesNotContain(second.Abbr + "/results.jsonl", all.Keys);
+        Assert.DoesNotContain(second.Abbr + "/messages.jsonl", all.Keys);
+        Assert.DoesNotContain(second.Abbr + "/participants.jsonl", all.Keys);
         var initial = Json(all, first.Abbr + "/problem01/problem.json");
         Assert.Equal(1, initial.GetProperty("openTestCount").GetInt32());
         Assert.False(initial.TryGetProperty("openTests", out _));

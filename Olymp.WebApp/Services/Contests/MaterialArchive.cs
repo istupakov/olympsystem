@@ -44,7 +44,7 @@ public static class MaterialArchive
                 {
                     string problemManifest = path[..^"statement.md".Length] + "problem.json";
                     int problemId = await ReadIdAsync(problemManifest);
-                    if (!statements.TryAdd(problemId, await ImportArchive.ReadUtf8Async(files[path], token)))
+                    if (!statements.TryAdd(problemId, await archive.ReadStatementAsync(path, token)))
                         throw new InvalidDataException(SiteResources.MaterialDuplicateId);
                 }
                 var participants = new List<ParticipantMaterials>();

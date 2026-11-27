@@ -127,16 +127,16 @@ public sealed class AdminParticipantService(OlympContext context, IAuthorization
         await transaction.CommitAsync(token);
     }
 
-    private static List<(string Name, int? Id)> ReadRoster(Competitor participant)
+    internal static List<(string Name, int? Id)> ReadRoster(Competitor participant)
     {
         if (string.IsNullOrEmpty(participant.MemberInfos))
-            return [.. participant.Members.Select(member => (member.Name, (int?)member.Id))];
+            return [.. participant.Members.OrderBy(member => member.Id).Select(member => (member.Name, (int?)member.Id))];
         var parts = participant.MemberInfos.Split(';');
         if (parts.Length is not (2 or 4 or 6))
             throw new OperationValidationException(SiteResources.RegistrationInformationIncorrect);
         return [.. parts.Chunk(2).Select(part => (part[0], int.TryParse(part[1], out int id) ? (int?)id : null))];
     }
 
-    private static string? WriteRoster(List<(string Name, int? Id)> members) => members.Count == 0 ? null
+    internal static string? WriteRoster(List<(string Name, int? Id)> members) => members.Count == 0 ? null
         : string.Join(";", members.Select(member => $"{member.Name};{member.Id}"));
 }

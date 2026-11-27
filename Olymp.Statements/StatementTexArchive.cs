@@ -4,21 +4,21 @@ using System.Text;
 
 namespace Olymp.Statements;
 
-public sealed record StatementExample(byte[] Input, byte[] Output);
+public sealed record StatementExample(byte[] Input, byte[] Output, int Number = 0);
 public sealed record PrintableProblem(int Number, string Name, int TimeLimit, int MemoryLimit,
-    StatementDocument? Document, IReadOnlyList<StatementExample> Examples);
+    StatementDocument? Document, IReadOnlyList<StatementExample> Examples, bool IsActive = true);
 
 public static class StatementTexArchive
 {
-    public static async Task WriteAsync(Stream destination, string contestName, DateTimeOffset start,
+    public static async Task WriteAsync(Stream destination, string contestName, string contestAbbr, DateTimeOffset start,
         IReadOnlyList<PrintableProblem> problems, string unavailable, CancellationToken token = default)
     {
         using var archive = new ZipArchive(destination, ZipArchiveMode.Create, leaveOpen: true);
-        await WriteAsync(archive, "", contestName, start, problems, unavailable, token);
+        await WriteAsync(archive, "", contestName, contestAbbr, start, problems, unavailable, token: token);
     }
 
-    public static async Task WriteAsync(ZipArchive archive, string prefix, string contestName, DateTimeOffset start,
-        IReadOnlyList<PrintableProblem> problems, string unavailable, CancellationToken token = default)
+    public static async Task WriteAsync(ZipArchive archive, string prefix, string contestName, string contestAbbr, DateTimeOffset start,
+        IReadOnlyList<PrintableProblem> problems, string unavailable, bool sharedFiles = false, CancellationToken token = default)
     {
         if (problems.Any(p => p.Number < 0) || problems.Select(p => p.Number).Distinct().Count() != problems.Count)
             throw new InvalidDataException("Problem numbers must be non-negative and unique.");
@@ -26,19 +26,28 @@ public static class StatementTexArchive
         using var preamble = new StreamReader(assembly.GetManifestResourceStream("Olymp.Statements.Latex.preamble.tex")
             ?? throw new InvalidOperationException("Missing preamble resource."));
         var main = new StringBuilder((await preamble.ReadToEndAsync(token))
-            .Replace("STATEMENT_NOTE_HEADING", StatementDocument.NoteHeading, StringComparison.Ordinal)
-            .Replace("STATEMENT_CONTEST_DATE", start.ToString("MMMM d, yyyy", CultureInfo.GetCultureInfo("en-US")), StringComparison.Ordinal)
-            .Replace("STATEMENT_CONTEST_NAME", StatementDocument.Escape(contestName, true), StringComparison.Ordinal));
+            .Replace("STATEMENT_CONTEST_HEADER", ContestHeader(contestName, contestAbbr, start), StringComparison.Ordinal));
         main.Append("\n\\begin{document}\n\\raggedbottom\n");
         var warnings = new List<string>();
+        int previousNumber = 0;
         foreach (var problem in problems.OrderBy(p => p.Number))
         {
             string stem = "problem" + problem.Number.ToString("D2", CultureInfo.InvariantCulture);
+            string imagePrefix = (sharedFiles ? "../" : "") + stem + "/";
             string title = problem.Document is { IsValid: true } valid ? valid.Title! : problem.Name;
-            var text = new StringBuilder("\\setcounter{problem}{").Append(problem.Number - 1).Append("}\n\\begin{problem}{")
-                .Append(StatementDocument.Escape(title, true)).Append("}{}{}{").Append(problem.TimeLimit)
+            var text = new StringBuilder();
+            if (problem.Number - 1 != previousNumber)
+                text.Append("\\setcounter{problem}{").Append(problem.Number - 1).Append("}\n");
+            if (problem.IsActive) previousNumber = problem.Number;
+            text.Append("\\begin{problem}{").Append(StatementDocument.Escape(title, true)).Append("}{}{}{").Append(problem.TimeLimit)
                 .Append(" с}{").Append(problem.MemoryLimit).Append(" MiB}{}\n");
-            if (problem.Document is { IsValid: true } document) text.Append(document.Latex());
+            if (problem.Document is { IsValid: true } document)
+            {
+                text.Append(document.Latex(imagePrefix: imagePrefix));
+                if (!sharedFiles)
+                    foreach (var image in document.Images)
+                        await WriteBytesAsync(archive, prefix + imagePrefix + image.Filename, image.Data, token);
+            }
             else
             {
                 text.Append(StatementDocument.Escape(unavailable, true)).Append('\n');
@@ -46,20 +55,30 @@ public static class StatementTexArchive
             }
             if (problem.Examples.Count != 0)
             {
-                text.Append(problem.Examples.Count == 1 ? "\\Example\n" : "\\Examples\n").Append("\\begin{example}%\n");
+                text.Append(problem.Examples.Count == 1 ? "\\Example\n" : "\\Examples\n").Append("\\begin{autoexample}%\n");
                 foreach (var (exampleIndex, example) in problem.Examples.Index())
                 {
                     string input = $"samples/{stem}-{exampleIndex + 1}.in", output = $"samples/{stem}-{exampleIndex + 1}.out";
-                    await WriteBytesAsync(archive, prefix + input, example.Input, token);
-                    await WriteBytesAsync(archive, prefix + output, example.Output, token);
+                    if (sharedFiles)
+                    {
+                        string number = example.Number.ToString("D3", CultureInfo.InvariantCulture);
+                        input = $"../{stem}/tests/input{number}.txt";
+                        output = $"../{stem}/tests/output{number}.txt";
+                    }
+                    else
+                    {
+                        await WriteBytesAsync(archive, prefix + input, example.Input, token);
+                        await WriteBytesAsync(archive, prefix + output, example.Output, token);
+                    }
                     text.Append("\\exmpfile{").Append(input).Append("}{").Append(output).Append("}%\n");
                 }
-                text.Append("\\end{example}\n");
+                text.Append("\\end{autoexample}\n");
             }
-            if (problem.Document is { IsValid: true } notes) text.Append(notes.Latex(notesOnly: true));
+            if (problem.Document is { IsValid: true } notes)
+                text.Append(notes.Latex(notesOnly: true, imagePrefix: imagePrefix, exampleCount: problem.Examples.Count));
             text.Append("\\end{problem}\n");
             await WriteTextAsync(archive, prefix + stem + ".tex", text.ToString(), token);
-            main.Append("\\input{").Append(stem).Append(".tex}\n");
+            if (problem.IsActive) main.Append("\\input{").Append(stem).Append(".tex}\n");
         }
         main.Append("\\end{document}\n");
         await WriteTextAsync(archive, prefix + "statements.tex", main.ToString(), token);
@@ -72,6 +91,29 @@ public static class StatementTexArchive
             await using var target = archive.CreateEntry(prefix + name).Open();
             await source.CopyToAsync(target, token);
         }
+    }
+
+    private static string ContestHeader(string name, string abbr, DateTimeOffset start)
+    {
+        bool international = abbr.StartsWith("acm", StringComparison.OrdinalIgnoreCase) || abbr.StartsWith("icpc", StringComparison.OrdinalIgnoreCase);
+        bool personal = abbr.StartsWith("nsk", StringComparison.OrdinalIgnoreCase);
+        bool university = abbr.StartsWith("nstu", StringComparison.OrdinalIgnoreCase);
+        string title = name;
+        string location = "Новосибирск";
+        string date = start.ToString("d MMMM yyyy", CultureInfo.GetCultureInfo("ru-RU"));
+        if (international)
+        {
+            location = "Novosibirsk, NSTU";
+            date = start.ToString("MMMM d, yyyy", CultureInfo.GetCultureInfo("en-US"));
+        }
+        else if (personal || university)
+        {
+            title = personal ? "Новосибирская областная личная олимпиада по программированию"
+                : $"Олимпиада по программированию НГТУ {start.Year}";
+            location = "Новосибирск, НГТУ";
+        }
+        return "\\contest\n{" + StatementDocument.Escape(title, true) + "}%\n{"
+            + StatementDocument.Escape(location, true) + "}%\n{" + StatementDocument.Escape(date, true) + "}%";
     }
 
     private static Task WriteTextAsync(ZipArchive archive, string path, string value, CancellationToken token) =>

@@ -39,9 +39,9 @@ public class ContestExportOptionsPageTests(WebAppFactory factory) : StaffCompone
         Assert.Equal($"jury/contests/{contest.Id}/export/download", form.GetAttribute("action"));
         Assert.Equal("get", form.GetAttribute("method"));
         var fields = form.QuerySelectorAll("input[type=checkbox]");
-        Assert.Equal(10, fields.Length);
+        Assert.Equal(11, fields.Length);
         Assert.All(fields, input => Assert.False(input.HasAttribute("checked")));
-        Assert.Equal(["Markdown", "Pdf", "Tex", "Tests", "TestZip", "ReferenceSolutions", "JurySolutions", "Participants", "ResultsAndMessages", "Tables"], fields.Select(f => f.GetAttribute("name")));
+        Assert.Equal(["Markdown", "Pdf", "Tex", "OpenTests", "Tests", "TestZip", "ReferenceSolutions", "JurySolutions", "Participants", "ResultsAndMessages", "Tables"], fields.Select(f => f.GetAttribute("name")));
         Assert.All(fields, input => Assert.NotNull(page.QuerySelector($"label[for='{input.Id}']")));
         Assert.DoesNotContain(page.QuerySelectorAll("a"), a => a.GetAttribute("href")?.EndsWith("/problems/export", StringComparison.Ordinal) == true);
         Assert.DoesNotContain(page.QuerySelectorAll("a"), a => a.GetAttribute("href")?.EndsWith("/statements/export", StringComparison.Ordinal) == true);
@@ -49,7 +49,7 @@ public class ContestExportOptionsPageTests(WebAppFactory factory) : StaffCompone
         using var shared = await new HtmlParser().ParseDocumentAsync(await RenderAsync<ContestExportForm>(
             "/admin/backups", new() { ["DownloadUrl"] = "admin/contests/export" }, Staff(actor.Id)));
         Assert.Equal("admin/contests/export", shared.QuerySelector("form")!.GetAttribute("action"));
-        Assert.Equal(10, shared.QuerySelectorAll("input[type=checkbox]").Length);
+        Assert.Equal(11, shared.QuerySelectorAll("input[type=checkbox]").Length);
     }
 
     [Theory]
@@ -89,8 +89,8 @@ public class ContestExportOptionsPageTests(WebAppFactory factory) : StaffCompone
         Assert.NotNull(archive.GetEntry($"{contest.Abbr}/problem07/tests/input001.txt"));
         Assert.NotNull(archive.GetEntry($"{contest.Abbr}/statements.pdf"));
         Assert.NotNull(archive.GetEntry($"{contest.Abbr}/tex/problem07.tex"));
-        Assert.NotNull(archive.GetEntry($"{contest.Abbr}/results.jsonl"));
-        Assert.NotNull(archive.GetEntry($"{contest.Abbr}/messages.jsonl"));
+        Assert.Null(archive.GetEntry($"{contest.Abbr}/results.jsonl"));
+        Assert.Null(archive.GetEntry($"{contest.Abbr}/messages.jsonl"));
         Assert.Null(archive.GetEntry($"{contest.Abbr}/participants.jsonl"));
         Assert.DoesNotContain(archive.Entries, e => e.Name.EndsWith(".zip", StringComparison.Ordinal));
         using var invalid = await client.GetAsync(url + "?Tests=invalid", token);

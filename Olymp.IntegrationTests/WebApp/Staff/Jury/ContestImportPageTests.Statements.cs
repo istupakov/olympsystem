@@ -19,6 +19,38 @@ namespace Olymp.IntegrationTests.WebApp.Staff.Jury;
 
 public partial class ContestImportPageTests
 {
+    [Theory]
+    [InlineData("\"этого уже достаточно.\".", "этого уже достаточно.")]
+    [InlineData("<<$-1$>>.", "$-1$")]
+    [InlineData("'$x$'.", "$x$")]
+    public async Task UnrecognizedQuotesShowSourceLineErrorsAndPreventImport(string text, string quotedText)
+    {
+        var user = await _factory.AddUserAsync();
+        await GrantRoleAsync(user.Id, RoleNames.Admin);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
+        var contest = TestEntities.CreateContest("Quotes", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddHours(5));
+        db.Contests.Add(contest);
+        await db.SaveChangesAsync(Token);
+        string source = "# Quotes\n\n" + text + "\n\n## Формат входных данных\n\nText\n\n## Формат выходных данных\n\nText";
+        string expected = string.Format(SiteResources.StatementDiagnosticAtColumn, 3, 1,
+            string.Format(SiteResources.StatementDiagnosticQuotedText, SiteResources.StatementQuoteError, quotedText));
+        byte[] zip = ProblemArchives.Zip(
+            ("A/problem.json", "{\"number\":1}"u8.ToArray()),
+            ("A/statement.md", Encoding.UTF8.GetBytes(source)));
+        using var html = await new HtmlParser().ParseDocumentAsync(await RenderAsync<ContestImport>(
+            $"/jury/contests/{contest.Id}/import", new() { ["ContestId"] = contest.Id }, Staff(user.Id), async page =>
+            {
+                await ActAsync(page, "UploadAsync", new InputFileChangeEventArgs([new MemoryFile(zip)]));
+                var row = Assert.Single(Preview(page).Rows);
+                Assert.NotEmpty(row.StateErrors);
+                Assert.Contains(expected, row.Errors);
+            }));
+        Assert.Contains(expected, html.Body!.TextContent);
+        Assert.Empty(html.QuerySelectorAll(".statement-markdown"));
+        Assert.Empty(db.Problems.Where(problem => problem.ContestId == contest.Id));
+    }
+
     [Fact]
     public async Task PreviewUsesParticipantRenderingRetainedExamplesAndChangedLimitsAfterSelection()
     {
