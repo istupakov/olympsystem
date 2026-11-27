@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 using Olymp.WebApp.Resources;
 
@@ -17,6 +16,7 @@ public sealed class ProblemManifest
     public int? CheckerId { get; set; }
     public bool? IsActive { get; set; }
     public int? OpenTestCount { get; set; }
+    public bool? TestsComplete { get; set; }
     public Dictionary<int, int>? Scores { get; set; }
     public int[]? InactiveTests { get; set; }
     public Dictionary<int, string>? TestComments { get; set; }
@@ -29,12 +29,9 @@ public sealed record ImportedProblem(string Folder, ProblemManifest Manifest, IR
     string? Validator, IReadOnlyList<ImportedSolution> Solutions, string? Error = null, string? Statement = null);
 public sealed record ImportedContest(int? ContestId, IReadOnlyList<ImportedProblem> Problems);
 
-public static partial class ProblemArchive
+public static class ProblemArchive
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-
-    [GeneratedRegex("^(input|output)([0-9]+)\\.txt$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex TestFilename { get; }
 
     public static async Task<ImportedContest> ReadAsync(Stream source, ContestImportOptions options,
         CancellationToken token = default)
@@ -65,29 +62,13 @@ public static partial class ProblemArchive
             {
                 var manifest = JsonSerializer.Deserialize<ProblemManifest>(await ImportArchive.ReadEntryAsync(files[$"{folder}/problem.json"], token), JsonOptions)
                     ?? throw new InvalidDataException(SiteResources.ImportJsonObject);
-                var inputs = new SortedDictionary<int, ZipArchiveEntry>();
-                var outputs = new SortedDictionary<int, ZipArchiveEntry>();
+                var tests = await archive.ReadTestsAsync(folder, 999, token);
                 var solutions = new List<ImportedSolution>();
-                foreach (var (path, entry) in files.Where(x => x.Key.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase)))
-                {
-                    var relative = path[(folder.Length + 1)..];
-                    if (relative.StartsWith("tests/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var match = TestFilename.Match(relative[6..]);
-                        if (!match.Success || !int.TryParse(match.Groups[2].Value, out var number) || number is < 1 or > 999)
-                            throw new InvalidDataException(string.Format(SiteResources.ImportTestFilename, path));
-                        var collection = match.Groups[1].Value.Equals("input", StringComparison.OrdinalIgnoreCase) ? inputs : outputs;
-                        if (!collection.TryAdd(number, entry)) throw new InvalidDataException(string.Format(SiteResources.ImportDuplicateTest, path, number));
-                    }
-                    else if (relative.StartsWith("solutions/", StringComparison.OrdinalIgnoreCase))
-                        solutions.Add(new(relative[10..], await ReadTextAsync(entry, token)));
-                }
-                if (!inputs.Keys.SequenceEqual(outputs.Keys)) throw new InvalidDataException(SiteResources.ImportMissingPair);
-                var tests = new List<ImportedTest>();
-                foreach (var (number, input) in inputs)
-                    tests.Add(new(number, await ImportArchive.ReadEntryAsync(input, token), await ImportArchive.ReadEntryAsync(outputs[number], token)));
+                string solutionPrefix = folder + "/solutions/";
+                foreach (var (path, entry) in files.Where(f => f.Key.StartsWith(solutionPrefix, StringComparison.OrdinalIgnoreCase)))
+                    solutions.Add(new(path[solutionPrefix.Length..], await ReadTextAsync(entry, token)));
                 string? validator = files.TryGetValue($"{folder}/validator.cpp", out var file) ? await ReadTextAsync(file, token) : null;
-                string? statement = files.TryGetValue($"{folder}/statement.md", out var markdown) ? await ImportArchive.ReadUtf8Async(markdown, token) : null;
+                string? statement = files.ContainsKey($"{folder}/statement.md") ? await archive.ReadStatementAsync($"{folder}/statement.md", token) : null;
                 result.Add(new(folder, manifest, tests, validator, solutions, Statement: statement));
             }
             catch (Exception ex) when (ex is InvalidDataException or JsonException or System.Text.DecoderFallbackException)

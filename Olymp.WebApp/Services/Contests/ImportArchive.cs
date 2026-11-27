@@ -1,11 +1,13 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 
+using Olymp.Statements;
 using Olymp.WebApp.Resources;
 
 namespace Olymp.WebApp.Services.Contests;
 
-internal sealed class ImportArchive(MemoryStream stream, ZipArchive archive, Dictionary<string, ZipArchiveEntry> files) : IDisposable
+internal sealed partial class ImportArchive(MemoryStream stream, ZipArchive archive, Dictionary<string, ZipArchiveEntry> files) : IDisposable
 {
     public IReadOnlyDictionary<string, ZipArchiveEntry> Files => files;
 
@@ -63,6 +65,54 @@ internal sealed class ImportArchive(MemoryStream stream, ZipArchive archive, Dic
         byte[] data = await ReadEntryAsync(entry, token);
         int offset = data.AsSpan().StartsWith("\uFEFF"u8) ? 3 : 0;
         return new UTF8Encoding(false, true).GetString(data, offset, data.Length - offset);
+    }
+
+    public async Task<string> ReadStatementAsync(string path, CancellationToken token)
+    {
+        if (Files[path].Length > StatementDocument.MaxSourceBytes + 3L)
+            throw new InvalidDataException(StatementMessages.Diagnostic(new(1, "Size")));
+        string source = await ReadUtf8Async(Files[path], token);
+        string folder = path[..(path.LastIndexOf('/') + 1)];
+        try
+        {
+            return await StatementDocument.EmbedImagesAsync(source, async (relative, ct) =>
+            {
+                if (!Files.TryGetValue(folder + relative, out var image) || image.Length > StatementImage.MaxBytes) return null;
+                return await ReadEntryAsync(image, ct);
+            }, token);
+        }
+        catch (StatementImageException exception)
+        {
+            throw new InvalidDataException(StatementMessages.Diagnostic(exception.Diagnostic), exception);
+        }
+        catch (StatementSizeException exception)
+        {
+            throw new InvalidDataException(StatementMessages.Diagnostic(new(1, "Size")), exception);
+        }
+    }
+
+    [GeneratedRegex("^(input|output)([0-9]+)\\.txt$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TestFilename { get; }
+
+    public async Task<IReadOnlyList<ImportedTest>> ReadTestsAsync(string folder, int maxNumber, CancellationToken token)
+    {
+        string prefix = folder + "/tests/";
+        var inputs = new SortedDictionary<int, ZipArchiveEntry>();
+        var outputs = new SortedDictionary<int, ZipArchiveEntry>();
+        foreach (var (path, entry) in Files.Where(f => f.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+        {
+            var match = TestFilename.Match(path[prefix.Length..]);
+            if (!match.Success || !int.TryParse(match.Groups[2].Value, out int number) || number < 1 || number > maxNumber)
+                throw new InvalidDataException(string.Format(SiteResources.ImportTestFilename, path));
+            var entries = match.Groups[1].Value.Equals("input", StringComparison.OrdinalIgnoreCase) ? inputs : outputs;
+            if (!entries.TryAdd(number, entry))
+                throw new InvalidDataException(string.Format(SiteResources.ImportDuplicateTest, path, number));
+        }
+        if (!inputs.Keys.SequenceEqual(outputs.Keys)) throw new InvalidDataException(SiteResources.ImportMissingPair);
+        var tests = new List<ImportedTest>();
+        foreach (var (number, input) in inputs)
+            tests.Add(new(number, await ReadEntryAsync(input, token), await ReadEntryAsync(outputs[number], token)));
+        return tests;
     }
 
     public static async Task<byte[]> ReadEntryAsync(ZipArchiveEntry entry, CancellationToken token)

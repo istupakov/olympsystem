@@ -184,7 +184,7 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
             {
                 var document = StatementDocument.Parse(text);
                 if (!document.IsValid)
-                    throw new OperationValidationException($"{problem.NameWithNumber}: {string.Join("; ", document.Diagnostics.Select(StatementMessages.Diagnostic))}");
+                    throw new OperationValidationException($"{problem.NameWithNumber}:\n{string.Join("\n", document.Diagnostics.Select(StatementMessages.Diagnostic))}");
                 if (problem.Name != document.Title)
                     changes.Add(new($"{problem.NameWithNumber} · ID {id} · {SiteResources.StaffName}", problem.Name, document.Title));
             }

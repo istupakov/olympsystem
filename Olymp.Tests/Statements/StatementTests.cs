@@ -71,10 +71,10 @@ public class StatementTests
     }
 
     [Theory]
-    [InlineData("- Первый\n- Второй", "itemize")]
-    [InlineData("- Первый\n\n- Второй", "itemize")]
-    [InlineData("1. Первый\n2. Второй", "enumerate")]
-    [InlineData("1. Первый\n\n2. Второй", "enumerate")]
+    [InlineData("- Первый\n- Второй", "shortitems")]
+    [InlineData("- Первый\n\n- Второй", "shortitems")]
+    [InlineData("1. Первый\n2. Второй", "shortnums")]
+    [InlineData("1. Первый\n\n2. Второй", "shortnums")]
     public void ListsKeepItemsAdjacentAndSeparateFollowingParagraph(string markdown, string environment)
     {
         var document = StatementDocument.Parse(Source.Replace("Строка $s$.", markdown + "\n\nНовый абзац.", StringComparison.Ordinal));
@@ -88,7 +88,7 @@ public class StatementTests
         const string markdown = "- Первый абзац.\n\n  Второй абзац.\n\n  - Вложенный пункт\n\n- Следующий пункт\n\nНовый абзац.";
         var document = StatementDocument.Parse(Source.Replace("Строка $s$.", markdown, StringComparison.Ordinal));
         Assert.True(document.IsValid);
-        Assert.Contains("\\item Первый абзац.\n\nВторой абзац.\n\n\\begin{itemize}\n\\item Вложенный пункт\n\\end{itemize}\n\\item Следующий пункт\n\\end{itemize}\n\nНовый абзац.", document.Latex());
+        Assert.Contains("\\item Первый абзац.\n\nВторой абзац.\n\n\\begin{shortitems}\n\\item Вложенный пункт\n\\end{shortitems}\n\\item Следующий пункт\n\\end{shortitems}\n\nНовый абзац.", document.Latex());
     }
 
     [Fact]
@@ -106,7 +106,7 @@ public class StatementTests
         var document = StatementDocument.Parse(Source.Replace("Строка $s$.", markdown, StringComparison.Ordinal));
         Assert.True(document.IsValid);
         string tex = document.Latex();
-        Assert.Contains("с~$1$, точек~$E$,~$x$~-- \\textbf{обычный~текст}", tex);
+        Assert.Contains("с~$1$, точек~$E$,~$x$~– \\textbf{обычный~текст}", tex);
         Assert.Contains("<<\\t{a\u00a0b}>>", tex);
         Assert.Contains("\\mbox{a\u00a0b}", tex);
         Assert.Contains("$a\u00a0+\u00a0b$", tex);
@@ -122,11 +122,11 @@ public class StatementTests
     [InlineData("точка\n$E$", "точка~$E$")]
     [InlineData("точка  \n$E$", "точка\\\\\n$E$")]
     [InlineData("$x$\n\n$E$", "$x$\n\n$E$")]
-    [InlineData("$n$ -- число", "$n$~-- число")]
+    [InlineData("$n$ -- число", "$n$~– число")]
     [InlineData("текст – продолжение", "текст~– продолжение")]
     [InlineData("текст \u2014 продолжение", "текст~\u2014 продолжение")]
-    [InlineData("текст --- продолжение", "текст~--- продолжение")]
-    [InlineData("текст\n-- продолжение", "текст~-- продолжение")]
+    [InlineData("текст --- продолжение", "текст~\u2014 продолжение")]
+    [InlineData("текст\n-- продолжение", "текст~– продолжение")]
     [InlineData("текст - продолжение", "текст - продолжение")]
     [InlineData("диапазон $1 -- 3$", "диапазон $1 -- 3$")]
     [InlineData("число $10$ и $x_i$", "число $10$ и $x_i$")]
@@ -155,6 +155,11 @@ public class StatementTests
     [InlineData(@"\text{a = b} + x > 0")]
     [InlineData(@"90^\circ")]
     [InlineData(@"90^{\circ}")]
+    [InlineData(@"a \bmod m")]
+    [InlineData(@"a \equiv b \pmod{m}")]
+    [InlineData(@"a \equiv b \pmod{10^9 + 7}")]
+    [InlineData(@"a \equiv b \mod m")]
+    [InlineData(@"a \equiv b \mod{10^9 + 7}")]
     public void MathKeepsExpressionsAndLeavesLineBreakingToPreamble(string expression)
     {
         var document = StatementDocument.Parse(Source.Replace("Строка $s$.", $"${expression}$", StringComparison.Ordinal));
@@ -170,10 +175,9 @@ public class StatementTests
     [InlineData("# Title\n\n## Формат входных данных\n\n## Формат входных данных", "Section")]
     [InlineData("# Title\n\nText", "Sections")]
     [InlineData("# Title\n\n<script>alert(1)</script>\n\n## Формат входных данных\n\n## Формат выходных данных", "Construct")]
-    [InlineData("# Title\n\n![image](image.png)\n\n## Формат входных данных\n\n## Формат выходных данных", "Construct")]
+    [InlineData("# Title\n\n![image](image.png)\n\n## Формат входных данных\n\n## Формат выходных данных", "Image")]
     [InlineData("# Title\n\n$\\input{secret}$\n\n## Формат входных данных\n\n## Формат выходных данных", "Math")]
     [InlineData("# Title\n\n$n + 1\n\n## Формат входных данных\n\n## Формат выходных данных", "Math")]
-    [InlineData("# Title\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n## Формат входных данных\n\n## Формат выходных данных", "Construct")]
     public void RejectsInvalidStatementsWithSourceLocations(string source, string code)
     {
         var document = StatementDocument.Parse(source);
@@ -197,6 +201,15 @@ public class StatementTests
     [InlineData(@"\text{если } n \gt 0", true)]
     [InlineData(@"\text{a_b}", false)]
     [InlineData(@"\circ", true)]
+    [InlineData(@"a \bmod m", true)]
+    [InlineData(@"a \equiv b \pmod{m}", true)]
+    [InlineData(@"a \equiv b \pmod", false)]
+    [InlineData(@"a \pmod{m", false)]
+    [InlineData(@"a \pmod{\input{file}}", false)]
+    [InlineData(@"a \equiv b \mod m", true)]
+    [InlineData(@"a \equiv b \mod", false)]
+    [InlineData(@"a \mod{m", false)]
+    [InlineData(@"a \mod{\input{file}}", false)]
     [InlineData(@"90^\degree", false)]
     [InlineData(@"\begin cases", false)]
     public void ChecksSharedMathSubset(string formula, bool expected) => Assert.Equal(expected, StatementMath.IsSupported(formula));
@@ -205,7 +218,7 @@ public class StatementTests
     public async Task TexArchiveHasTemplateExamplesOriginalNumbersAndWarningPlaceholders()
     {
         using var stream = new MemoryStream();
-        await StatementTexArchive.WriteAsync(stream, "Турнир #1", new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.FromHours(7)),
+        await StatementTexArchive.WriteAsync(stream, "Турнир #1", "test", new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.FromHours(7)),
             [new(2, "Задача", 1, 256, StatementDocument.Parse(Source), [new("a\nb\n"u8.ToArray(), "YES\n"u8.ToArray())]),
                 new(7, "Без условия", 2, 512, null, [])], "Условие отсутствует", TestContext.Current.CancellationToken);
         stream.Position = 0;
@@ -215,13 +228,14 @@ public class StatementTests
         string first = await ReadAsync(zip, "problem02.tex"), second = await ReadAsync(zip, "problem07.tex");
         Assert.Contains("\\setcounter{problem}{1}", first);
         Assert.Contains("\\setcounter{problem}{6}", second);
-        Assert.Contains("\\Example\n\\begin{example}%\n\\exmpfile{samples/problem02-1.in}{samples/problem02-1.out}%\n\\end{example}", first);
+        Assert.Contains("\\Example\n\\begin{autoexample}%\n\\exmpfile{samples/problem02-1.in}{samples/problem02-1.out}%\n\\end{autoexample}", first);
+        Assert.DoesNotContain("\\checkexamplefile", first);
+        Assert.DoesNotContain("\\def\\exampleenvironment", first);
         Assert.Equal("a\nb\n", await ReadAsync(zip, "samples/problem02-1.in"));
         Assert.Contains("Условие отсутствует", second);
         Assert.Contains("7. Без условия", await ReadAsync(zip, "warnings.txt"));
         string main = await ReadAsync(zip, "statements.tex");
         Assert.Contains("\\binoppenalty=10000\n\\relpenalty=10000\n\\exhyphenpenalty=10000", main);
-        Assert.DoesNotContain("\\renewcommand{\\contestname}", main);
         Assert.DoesNotContain("StatementSetupContest", main);
         Assert.Null(zip.GetEntry("preamble.tex"));
     }
@@ -235,7 +249,7 @@ public class StatementTests
         using var stream = new MemoryStream();
         var examples = Enumerable.Range(1, count).Select(index => new StatementExample(
             Encoding.UTF8.GetBytes($"  {index}\t\n\n\u00a0"), Encoding.UTF8.GetBytes($"{index}\n\u00a0"))).ToArray();
-        await StatementTexArchive.WriteAsync(stream, "Contest", new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.FromHours(7)),
+        await StatementTexArchive.WriteAsync(stream, "Contest", "test", new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.FromHours(7)),
             [new(1, "Problem", 1, 256, StatementDocument.Parse(Source), examples)], "Missing", TestContext.Current.CancellationToken);
         stream.Position = 0;
         using var zip = new ZipArchive(stream);
@@ -256,10 +270,10 @@ public class StatementTests
     {
         using var stream = new MemoryStream();
         var start = new DateTimeOffset(2026, 11, 21, 1, 0, 0, TimeSpan.FromHours(7));
-        await StatementTexArchive.WriteAsync(stream, "Contest #1 & \\name", start, [], "Missing", TestContext.Current.CancellationToken);
+        await StatementTexArchive.WriteAsync(stream, "Contest #1 & \\name", "acm2026", start, [], "Missing", TestContext.Current.CancellationToken);
         stream.Position = 0;
         using var zip = new ZipArchive(stream);
-        Assert.Contains("\\contest\n{Novosibirsk 2026, NSTU}%\n{Contest \\#1 \\& \\textbackslash{}name}%\n{Novosibirsk, November 21, 2026}%", await ReadAsync(zip, "statements.tex"));
+        Assert.Contains("\\contest\n{Contest \\#1 \\& \\textbackslash{}name}%\n{Novosibirsk, NSTU}%\n{November 21, 2026}%", await ReadAsync(zip, "statements.tex"));
     }
 
     private static async Task<string> ReadAsync(ZipArchive zip, string name)

@@ -134,7 +134,7 @@ internal static class StaffDownloads
         http.Response.Headers.CacheControl = "no-store";
         try
         {
-            var export = await service.ExportStatementsAsync(contestId, http.RequestAborted);
+            var export = await service.ExportStatementsAsync(contestId, activeOnly: true, token: http.RequestAborted);
             await using var archive = export.Stream;
             byte[] data = await pdf.CompileAsync(archive, http.RequestAborted);
             return Results.File(data, "application/pdf", Path.ChangeExtension(export.FileName, ".pdf"));
@@ -151,7 +151,7 @@ internal static class StaffDownloads
         http.Response.Headers.CacheControl = "no-store";
         try
         {
-            var export = await service.ExportStatementsAsync(contestId, http.RequestAborted);
+            var export = await service.ExportStatementsAsync(contestId, token: http.RequestAborted);
             http.Response.RegisterForDispose(export.Stream);
             return Results.File(export.Stream, "application/zip", export.FileName);
         }

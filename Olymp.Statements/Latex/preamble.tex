@@ -1,14 +1,20 @@
 \documentclass[11pt,a4paper,oneside]{article}
 \usepackage[T2A]{fontenc}
 \usepackage[utf8]{inputenc}
-\usepackage[english,russian]{babel}
+\usepackage[shorthands=off,english,russian]{babel}
 \usepackage[russian,arabic]{olymp}
 \usepackage{amsmath,amssymb}
+\usepackage{graphicx}
 
-\contest
-{Novosibirsk 2026, NSTU}%
-{STATEMENT_CONTEST_NAME}%
-{Novosibirsk, STATEMENT_CONTEST_DATE}%
+\newcommand{\statementimage}[1]{%
+    \noindent
+    \begingroup
+    \setbox0=\hbox{\includegraphics{#1}}%
+    \ifdim\wd0>\linewidth\resizebox{\linewidth}{!}{\box0}\else\box0\fi
+    \endgroup
+}
+
+STATEMENT_CONTEST_HEADER
 
 \binoppenalty=10000
 \relpenalty=10000
@@ -16,10 +22,28 @@
 
 \def\NoInputFileName{}
 \def\NoOutputFileName{}
-\makeatletter\renewcommand{\kw@Note}{STATEMENT_NOTE_HEADING}\makeatother
 
-% Remove outer space tokens from the standard header and footer.
-\ExplSyntaxOn
-\exp_args:Nc \tl_remove_all:Nn { @oddhead } { ~ }
-\exp_args:Nc \tl_remove_all:Nn { @oddfoot } { ~ }
-\ExplSyntaxOff
+\makeatletter
+\newcommand{\checkexamplefile}[2]{%
+    \begingroup
+    \def\verbatim@processline{%
+        \setbox0=\hbox{\the\verbatim@line}%
+        \ifdim\wd0>#2\relax\gdef\exampleenvironment{examplewide}\fi
+    }%
+    \setbox0=\vbox{\verbatiminput{#1}}%
+    \endgroup
+}
+\NewDocumentEnvironment{autoexample}{+b}{%
+    \def\exampleenvironment{example}%
+    \begingroup
+    \def\exmpfile##1##2{%
+        \checkexamplefile{##1}{\exmpwidinf}%
+        \checkexamplefile{##2}{\exmpwidouf}%
+    }%
+    #1%
+    \endgroup
+    \begin{\exampleenvironment}%
+    #1%
+    \end{\exampleenvironment}%
+}{}
+\makeatother

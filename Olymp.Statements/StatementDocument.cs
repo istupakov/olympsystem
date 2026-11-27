@@ -5,27 +5,40 @@ using System.Text.RegularExpressions;
 
 using Markdig;
 using Markdig.Extensions.Mathematics;
+using Markdig.Extensions.SmartyPants;
+using Markdig.Extensions.Tables;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
 
 namespace Olymp.Statements;
 
-public sealed record StatementDiagnostic(int Line, string Code);
+public sealed record StatementDiagnostic(int Line, string Code, int? Column = null, string? QuotedText = null);
+
+public sealed class StatementSizeException() : Exception("Statement Markdown exceeds 10 MiB.");
 
 public sealed partial class StatementDocument
 {
+    public const int MaxSourceBytes = 10 * 1024 * 1024;
     public const string InputHeading = "Формат входных данных";
     public const string OutputHeading = "Формат выходных данных";
     public const string NoteHeading = "Примечание";
-    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UseMathematics().UsePipeTables().UsePreciseSourceLocation().Build();
+    public const string ExplanationHeading = "Пояснения к примерам";
+    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UseMathematics()
+        .UsePipeTables(new PipeTableOptions { UseGfmRules = true }).UseSmartyPants().UsePreciseSourceLocation().Build();
     private readonly MarkdownDocument _document;
     private readonly List<StatementDiagnostic> _diagnostics = [];
     private HeadingBlock? _title;
-    private HeadingBlock? _note;
+    private HeadingBlock? _afterExamples;
 
     private StatementDocument(string source)
     {
         Source = source;
+        if (Encoding.UTF8.GetByteCount(source) > MaxSourceBytes)
+        {
+            _document = [];
+            _diagnostics.Add(new(1, "Size"));
+            return;
+        }
         _document = Markdown.Parse(source, Pipeline);
         Validate();
     }
@@ -40,26 +53,30 @@ public sealed partial class StatementDocument
 
     private void Validate()
     {
-        if (_document.FirstOrDefault() is HeadingBlock { Level: 1, Inline.FirstChild: LiteralInline literal } title
-            && literal.NextSibling is null && !string.IsNullOrWhiteSpace(literal.Content.ToString()))
+        if (_document.FirstOrDefault() is HeadingBlock { Level: 1 } title
+            && PlainText(title.Inline) is { } name && !string.IsNullOrWhiteSpace(name))
         {
             _title = title;
-            Title = literal.Content.ToString().Trim();
+            Title = name.Trim();
         }
         else _diagnostics.Add(new(1, "Title"));
         int section = 0;
         foreach (var block in _document)
         {
-            if (block == _title) continue;
+            if (block == _title)
+            {
+                ValidateInline(_title.Inline!);
+                continue;
+            }
             if (block is HeadingBlock heading)
             {
-                string text = heading.Inline?.FirstChild is LiteralInline value && value.NextSibling is null ? value.Content.ToString() : "";
-                string? expected = section switch { 0 => InputHeading, 1 => OutputHeading, 2 => NoteHeading, _ => null };
-                if (heading.Level != 2 || text != expected) Error(heading, "Section");
+                string text = PlainText(heading.Inline) ?? "";
+                string? expected = section switch { 0 => InputHeading, 1 => OutputHeading, 2 or 3 => NoteHeading, _ => null };
+                if (heading.Level != 2 || (text != expected && !(section == 2 && text == ExplanationHeading))) Error(heading, "Section");
                 else
                 {
-                    section++;
-                    if (section == 3) _note = heading;
+                    if (section == 2) _afterExamples = heading;
+                    section = text == NoteHeading ? 4 : section + 1;
                 }
             }
             ValidateBlock(block);
@@ -71,6 +88,11 @@ public sealed partial class StatementDocument
     {
         switch (block)
         {
+            case Table table:
+                ValidateTable(table);
+                return;
+            case LinkReferenceDefinitionGroup:
+                return;
             case MathBlock math:
                 if (math.ClosingFencedCharCount == 0 || !StatementMath.IsSupported(math.Lines.ToString())) Error(math, "Math");
                 break;
@@ -96,7 +118,7 @@ public sealed partial class StatementDocument
             }
     }
 
-    private void ValidateInline(ContainerInline container)
+    private void ValidateInline(ContainerInline container, bool inTable = false, bool checkQuotes = true)
     {
         foreach (var inline in container)
             switch (inline)
@@ -105,24 +127,100 @@ public sealed partial class StatementDocument
                     if (!StatementMath.IsSupported(math.Content.ToString())) Error(math, "Math");
                     break;
                 case EmphasisInline emphasis when emphasis.DelimiterCount is 1 or 2:
-                    ValidateInline(emphasis);
+                    ValidateInline(emphasis, inTable, checkQuotes: false);
                     break;
                 case LiteralInline literal:
                     if (literal.Content.ToString().Contains('$')) Error(literal, "Math");
                     break;
+                case LineBreakInline { IsHard: true } when inTable:
+                    Error(inline, "Construct");
+                    break;
                 case CodeInline:
                 case LineBreakInline:
+                case SmartyPant:
+                    break;
+                case LinkInline { IsImage: true } image when !inTable:
+                    if (!AddImage(image)) Error(image, "Image");
                     break;
                 default:
                     Error(inline, "Construct");
                     break;
             }
+        if (checkQuotes) ValidateQuotes(container);
+    }
+
+    private readonly record struct QuoteMark(int Position, int Length, char Kind, bool Recognized, int Line);
+
+    private void ValidateQuotes(ContainerInline container)
+    {
+        var marks = new List<QuoteMark>();
+        CollectQuoteMarks(container, marks);
+        var opening = new Dictionary<char, QuoteMark>();
+        foreach (var mark in marks)
+        {
+            if (!opening.Remove(mark.Kind, out var first))
+            {
+                opening.Add(mark.Kind, mark);
+                continue;
+            }
+            if (first.Recognized && mark.Recognized) continue;
+            int end = mark.Position, escapes = 0;
+            for (int index = end - 1; index >= 0 && Source[index] == '\\'; index--) escapes++;
+            if (escapes % 2 != 0) end--;
+            AddQuoteDiagnostic(first.Recognized ? mark : first, Source[(first.Position + first.Length)..end]);
+        }
+        foreach (var mark in opening.Values.Where(mark => !mark.Recognized)) AddQuoteDiagnostic(mark, null);
+    }
+
+    private void AddQuoteDiagnostic(QuoteMark mark, string? quotedText)
+    {
+        int lineStart = Source.LastIndexOf('\n', mark.Position) + 1;
+        _diagnostics.Add(new(mark.Line + 1, "Quote", mark.Position - lineStart + 1, quotedText));
+    }
+
+    private void CollectQuoteMarks(ContainerInline container, List<QuoteMark> marks)
+    {
+        foreach (var inline in container)
+        {
+            if (inline is EmphasisInline emphasis)
+            {
+                CollectQuoteMarks(emphasis, marks);
+                continue;
+            }
+            if (inline is SmartyPant smart && smart.Type is SmartyPantType.LeftQuote or SmartyPantType.RightQuote
+                or SmartyPantType.LeftDoubleQuote or SmartyPantType.RightDoubleQuote or SmartyPantType.LeftAngleQuote or SmartyPantType.RightAngleQuote)
+            {
+                char character = Source[smart.Span.Start];
+                if (character is '\'' or '"' or '<' or '>')
+                    marks.Add(new(smart.Span.Start, smart.Span.Length, character == '>' ? '<' : character, true, smart.Line));
+                continue;
+            }
+            if (inline is not LiteralInline literal) continue;
+            var text = literal.Content.AsSpan();
+            for (int index = 0; index < text.Length; index++)
+            {
+                char before = index > 0 ? text[index - 1]
+                    : literal.PreviousSibling is LiteralInline previous && !previous.Content.IsEmpty ? previous.Content.AsSpan()[^1] : '\0';
+                char after = index + 1 < text.Length ? text[index + 1]
+                    : literal.NextSibling is LiteralInline next && !next.Content.IsEmpty ? next.Content.AsSpan()[0] : '\0';
+                if (text[index] == '"' || (text[index] == '<' && after == '<' && before != '<') || (text[index] == '>' && after == '>' && before != '>')
+                    || (text[index] == '\'' && !(char.IsLetterOrDigit(before) && char.IsLetterOrDigit(after))))
+                {
+                    var original = Source.AsSpan(literal.Span.Start, literal.Span.Length);
+                    int position = literal.Span.Start + Math.Max(0, original.IndexOf(text)) + index;
+                    bool angle = text[index] is '<' or '>';
+                    int length = angle ? Source.IndexOf(text[index], position + 1) - position + 1 : 1;
+                    marks.Add(new(position, length, angle ? '<' : text[index], false, literal.Line));
+                    if (angle && index + 1 < text.Length) index++;
+                }
+            }
+        }
     }
 
     public string Html(bool notesOnly = false) => Render(false, notesOnly);
-    public string Latex(bool notesOnly = false) => Render(true, notesOnly);
+    public string Latex(bool notesOnly = false, string imagePrefix = "", int exampleCount = 0) => Render(true, notesOnly, imagePrefix, exampleCount);
 
-    private string Render(bool latex, bool notesOnly)
+    private string Render(bool latex, bool notesOnly, string imagePrefix = "", int exampleCount = 0)
     {
         if (!IsValid) throw new InvalidOperationException("Invalid statement.");
         var result = new StringBuilder();
@@ -130,28 +228,37 @@ public sealed partial class StatementDocument
         foreach (var block in _document)
         {
             if (block == _title) continue;
-            if (block == _note) inNotes = true;
+            if (block == _afterExamples) inNotes = true;
             if (notesOnly != inNotes) continue;
-            RenderBlock(result, block, latex);
+            RenderBlock(result, block, latex, imagePrefix: imagePrefix, exampleCount: exampleCount);
         }
         return result.ToString();
     }
 
-    private static void RenderBlock(StringBuilder result, Block block, bool latex, int orderedDepth = 0)
+    private void RenderBlock(StringBuilder result, Block block, bool latex, int orderedDepth = 0, string imagePrefix = "", int exampleCount = 0)
     {
         switch (block)
         {
+            case Table table:
+                RenderTable(result, table, latex);
+                break;
             case MathBlock math:
                 RenderMath(result, math.Lines.ToString(), true, latex);
                 break;
             case HeadingBlock heading:
-                string text = ((LiteralInline)heading.Inline!.FirstChild!).Content.ToString();
-                result.Append(latex ? text switch { InputHeading => "\\InputFile\n", OutputHeading => "\\OutputFile\n", _ => "\\Note\n" }
+                string text = PlainText(heading.Inline)!;
+                result.Append(latex ? text switch
+                {
+                    InputHeading => "\\InputFile\n",
+                    OutputHeading => "\\OutputFile\n",
+                    ExplanationHeading => exampleCount == 1 ? "\\Explanation\n" : "\\Explanations\n",
+                    _ => "\\Note\n"
+                }
                     : "<h3 class=\"h5\">" + Escape(text, false) + "</h3>");
                 break;
             case ParagraphBlock paragraph:
                 if (!latex) result.Append("<p>");
-                RenderInline(result, paragraph.Inline!, latex);
+                RenderInline(result, paragraph.Inline!, latex, imagePrefix);
                 result.Append(latex ? "\n\n" : "</p>");
                 break;
             case FencedCodeBlock code:
@@ -166,16 +273,16 @@ public sealed partial class StatementDocument
                 else result.Append("<pre><code>").Append(Escape(literal, false)).Append("</code></pre>");
                 break;
             case ListBlock list:
-                string tag = list.IsOrdered ? "ol" : "ul", environment = list.IsOrdered ? "enumerate" : "itemize";
+                string tag = list.IsOrdered ? "ol" : "ul", environment = list.IsOrdered ? "shortnums" : "shortitems";
                 result.Append(latex ? $"\\begin{{{environment}}}\n" : list.IsOrdered ? $"<ol start=\"{list.OrderedStart}\">" : "<ul>");
-                if (latex && list.IsOrdered && int.TryParse(list.OrderedStart, out int start))
+                if (latex && list.IsOrdered && int.TryParse(list.OrderedStart, out int start) && start != 1)
                     result.Append("\\setcounter{enum").Append('i', orderedDepth + 1).Append("}{").Append(start - 1).Append("}\n");
-                foreach (var child in list) RenderBlock(result, child, latex, orderedDepth + (list.IsOrdered ? 1 : 0));
+                foreach (var child in list) RenderBlock(result, child, latex, orderedDepth + (list.IsOrdered ? 1 : 0), imagePrefix);
                 result.Append(latex ? $"\\end{{{environment}}}\n\n" : $"</{tag}>");
                 break;
             case ListItemBlock item:
                 result.Append(latex ? "\\item " : "<li>");
-                foreach (var child in item) RenderBlock(result, child, latex, orderedDepth);
+                foreach (var child in item) RenderBlock(result, child, latex, orderedDepth, imagePrefix);
                 if (latex)
                 {
                     while (result[^1] == '\n') result.Length--;
@@ -186,7 +293,7 @@ public sealed partial class StatementDocument
         }
     }
 
-    private static void RenderInline(StringBuilder result, ContainerInline container, bool latex)
+    private void RenderInline(StringBuilder result, ContainerInline container, bool latex, string imagePrefix)
     {
         foreach (var inline in container)
             switch (inline)
@@ -195,6 +302,10 @@ public sealed partial class StatementDocument
                     string text = literal.Content.ToString();
                     if (latex) text = DashSpacePattern.Replace(text, "\u00a0");
                     result.Append(Escape(text, latex));
+                    break;
+                case SmartyPant quote:
+                    if (latex && quote.Type is SmartyPantType.Dash2 or SmartyPantType.Dash3) TieTrailingSpace(result);
+                    result.Append(Escape(SmartText(quote), latex));
                     break;
                 case CodeInline code:
                     bool single = StringInfo.ParseCombiningCharacters(code.Content).Length == 1;
@@ -210,12 +321,23 @@ public sealed partial class StatementDocument
                     if (latex && StartsWithSingleSymbol(emphasis)) TieTrailingSpace(result);
                     string tag = emphasis.DelimiterCount == 2 ? "strong" : "em";
                     result.Append(latex ? emphasis.DelimiterCount == 2 ? "\\textbf{" : "\\emph{" : $"<{tag}>");
-                    RenderInline(result, emphasis, latex);
+                    RenderInline(result, emphasis, latex, imagePrefix);
                     result.Append(latex ? "}" : $"</{tag}>");
+                    break;
+                case LinkInline { IsImage: true } image:
+                    var file = _images[image.Url!];
+                    if (latex) result.Append("\\statementimage{").Append(imagePrefix).Append(file.Filename).Append('}');
+                    else
+                    {
+                        result.Append("<img class=\"img-fluid\" src=\"").Append(Escape(file.DataUrl, false))
+                            .Append("\" alt=\"").Append(Escape(ImageDescription(image), false)).Append('"');
+                        if (image.Title is { } title) result.Append(" title=\"").Append(Escape(title, false)).Append('"');
+                        result.Append('>');
+                    }
                     break;
                 case LineBreakInline line:
                     bool tie = latex && !line.IsHard && (StartsWithSingleSymbol(line.NextSibling)
-                        || (line.NextSibling is LiteralInline nextText && DashStartPattern.IsMatch(nextText.Content.ToString())));
+                        || StartsWithDash(line.NextSibling));
                     result.Append(line.IsHard ? latex ? "\\\\\n" : "<br>" : tie ? "~" : "\n");
                     break;
             }
@@ -225,6 +347,32 @@ public sealed partial class StatementDocument
     {
         MathInline math => math.Content.AsSpan() is [var symbol] && char.IsLetterOrDigit(symbol),
         EmphasisInline emphasis => StartsWithSingleSymbol(emphasis.FirstChild),
+        _ => false
+    };
+
+    private static string? PlainText(ContainerInline? inline) => inline is not null && inline.All(i => i is LiteralInline or SmartyPant)
+        ? string.Concat(inline.Select(i => i is SmartyPant quote ? SmartText(quote) : ((LiteralInline)i).Content.ToString()))
+        : null;
+
+    private static string SmartText(SmartyPant quote) => quote.Type switch
+    {
+        SmartyPantType.LeftQuote => "‘",
+        SmartyPantType.RightQuote => "’",
+        SmartyPantType.LeftDoubleQuote => "“",
+        SmartyPantType.RightDoubleQuote => "”",
+        SmartyPantType.LeftAngleQuote => "«",
+        SmartyPantType.RightAngleQuote => "»",
+        SmartyPantType.Ellipsis => "…",
+        SmartyPantType.Dash2 => "–",
+        SmartyPantType.Dash3 => "\u2014",
+        _ => quote.ToString()
+    };
+
+    private static bool StartsWithDash(Inline? inline) => inline switch
+    {
+        SmartyPant { Type: SmartyPantType.Dash2 or SmartyPantType.Dash3 } => true,
+        LiteralInline literal when literal.Content.IsEmpty => StartsWithDash(literal.NextSibling),
+        LiteralInline literal => DashStartPattern.IsMatch(literal.Content.ToString()),
         _ => false
     };
 
@@ -325,7 +473,7 @@ public sealed partial class StatementDocument
 
 public static partial class StatementMath
 {
-    private static readonly HashSet<string> Commands = new(("frac dfrac tfrac sqrt sum prod min max gcd log ln exp sin cos tan "
+    private static readonly HashSet<string> Commands = new(("frac dfrac tfrac sqrt sum prod min max gcd log ln exp sin cos tan bmod pmod mod "
         + "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega "
         + "Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega "
         + "le leq leqslant ge geq geqslant ne neq lt gt approx sim equiv in notin subset subseteq supset supseteq cup cap emptyset varnothing forall exists "
@@ -344,9 +492,24 @@ public static partial class StatementMath
 
     private static readonly string[] DelimiterCommands = [@"\{", @"\}", @"\langle", @"\rangle", @"\lceil", @"\rceil", @"\lfloor", @"\rfloor", @"\lvert", @"\rvert", @"\lVert", @"\rVert", @"\|"];
 
-    public static string Normalize(string value) => CommandPattern.Replace(value.Replace("≤", @"\le ", StringComparison.Ordinal)
+    public static string Normalize(string value)
+    {
+        var groups = TextPattern.Matches(value);
+        if (groups.Count == 0) return NormalizePart(value);
+        var result = new StringBuilder();
+        int position = 0;
+        foreach (Match group in groups)
+        {
+            result.Append(NormalizePart(value[position..group.Index]));
+            result.Append(NormalizePart(group.Value, inText: true));
+            position = group.Index + group.Length;
+        }
+        return result.Append(NormalizePart(value[position..])).ToString();
+    }
+
+    private static string NormalizePart(string value, bool inText = false) => CommandPattern.Replace(value.Replace("≤", @"\le ", StringComparison.Ordinal)
         .Replace("≥", @"\ge ", StringComparison.Ordinal).Replace("≠", @"\ne ", StringComparison.Ordinal)
-        .Replace("×", @"\times ", StringComparison.Ordinal).Replace("…", @"\ldots ", StringComparison.Ordinal)
+        .Replace("×", @"\times ", StringComparison.Ordinal).Replace("…", inText ? "…" : @"\ldots ", StringComparison.Ordinal)
         .Replace("−", "-", StringComparison.Ordinal), match => match.Groups[1].Value switch
         {
             "lt" => "<",
@@ -376,6 +539,7 @@ public static partial class StatementMath
         var textGroups = TextPattern.Matches(value);
         if (CommandPattern.Matches(value).Count(m => m.Groups[1].Value == "text") != textGroups.Count
             || textGroups.Any(m => m.Groups[1].Value.Any(c => "_$&^#%\\".Contains(c)))) return false;
+        if (TextPattern.Replace(value, "").Any(c => c is >= '\u0400' and <= '\u052f')) return false;
         var environments = new Stack<string>();
         int environmentCount = 0;
         foreach (Match match in EnvironmentPattern.Matches(value))
@@ -442,7 +606,7 @@ public static partial class StatementMath
         int arguments = command switch
         {
             "frac" or "dfrac" or "tfrac" or "binom" or "dbinom" or "tbinom" => 2,
-            "sqrt" or "overline" or "underline" or "mathrm" or "mathbf" or "mathit" or "mathbb" or "mathcal" or "text" or "begin" or "end" => 1,
+            "sqrt" or "overline" or "underline" or "mathrm" or "mathbf" or "mathit" or "mathbb" or "mathcal" or "text" or "begin" or "end" or "pmod" or "mod" => 1,
             _ => 0
         };
         for (int i = 0; i < arguments; i++)

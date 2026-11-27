@@ -989,10 +989,14 @@
   <data name="StatementPreview" xml:space="preserve"><value>Statement preview</value></data>
   <data name="StatementSource" xml:space="preserve"><value>Markdown source</value></data>
   <data name="StatementDiagnostic" xml:space="preserve"><value>Line {0}: {1}</value></data>
+  <data name="StatementDiagnosticAtColumn" xml:space="preserve"><value>Line {0}, column {1}: {2}</value></data>
+  <data name="StatementDiagnosticQuotedText" xml:space="preserve"><value>{0} Quoted text: «{1}»</value></data>
+  <data name="StatementUnpairedQuoteError" xml:space="preserve"><value>No matching quotation mark found. Use explicit typographic quotes.</value></data>
   <data name="StatementTitleError" xml:space="preserve"><value>A plain level-one title is required at the beginning.</value></data>
   <data name="StatementSectionError" xml:space="preserve"><value>Invalid, duplicate or out-of-order section.</value></data>
   <data name="StatementSectionsError" xml:space="preserve"><value>Input and output sections are required.</value></data>
   <data name="StatementMathError" xml:space="preserve"><value>Unsupported or invalid mathematical expression.</value></data>
+  <data name="StatementQuoteError" xml:space="preserve"><value>Unrecognized quotation marks. Use explicit typographic quotes.</value></data>
   <data name="StatementConstructError" xml:space="preserve"><value>Unsupported Markdown construct.</value></data>
   <data name="StatementPrintWarning" xml:space="preserve"><value>The statement is missing or invalid. The printable set contains a placeholder.</value></data>
   <data name="DownloadStatementTex" xml:space="preserve"><value>Download statements as TeX ZIP</value></data>
@@ -1193,4 +1197,9 @@
   <data name="IcpcResultsLastTime" xml:space="preserve">
     <value>Last solve, min</value>
   </data>
+  <data name="StatementImageError" xml:space="preserve"><value>Missing or invalid image. Use a local PNG/JPEG file up to 5 MiB, 10,000 pixels per side and 25 million pixels in total.</value></data>
+  <data name="StatementSizeError" xml:space="preserve"><value>Statement Markdown, including embedded images, must not exceed 10 MiB in UTF-8.</value></data>
+  <data name="ExportOpenTests" xml:space="preserve"><value>Open tests</value></data>
+  <data name="ExportAllTests" xml:space="preserve"><value>All tests</value></data>
+  <data name="ExportTestsHelp" xml:space="preserve"><value>TeX automatically includes active open tests needed to build statements. All tests includes open tests.</value></data>
 </root>
