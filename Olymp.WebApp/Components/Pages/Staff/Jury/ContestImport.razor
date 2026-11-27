@@ -99,8 +99,16 @@
                         </tbody>
                     </table></div>
                     <h3 class="h5">@SiteResources.StaffTests (@task.Tests.Count)</h3>
-                    <p class="small text-body-secondary">@(task.SuppliesTests ? SiteResources.ImportSupplied : SiteResources.ImportRetained)</p>
-                    <p class="small text-body-secondary">@SiteResources.ImportTestLineEndings</p>
+                    <p class="small text-body-secondary">@(task.HasPartialTests ? SiteResources.ImportPartialRetained : task.SuppliesTests ? SiteResources.ImportSupplied : SiteResources.ImportRetained)</p>
+                    <div class="mb-3">
+                        <label class="form-label" for="import-open">@SiteResources.StaffOpenTests</label>
+                        <input id="import-open" type="number" min="@(task.Proposed.IsActive ? 1 : 0)" max="@task.Tests.Count" class="form-control" @bind="task.OpenTestCount" @bind:after="LimitsChanged" disabled="@(_busy || _confirmSave)" />
+                        <p class="small text-body-secondary">@SiteResources.ImportOpenCountHelp</p>
+                    </div>
+                    @if (task.SuppliesTests)
+                    {
+                        <p class="small text-body-secondary">@SiteResources.ImportTestLineEndings</p>
+                    }
                     <p>@SiteResources.ImportAddedTests: @Numbers(task.AddedTests)<br />@SiteResources.ImportChangedTests: @Numbers(task.ChangedTests)<br />@SiteResources.ImportRemovedTests: @Numbers(task.RemovedTests)</p>
                     <details class="mb-3"><summary>@SiteResources.ImportTestSet</summary>
                         <div class="table-responsive"><table class="table table-sm">
@@ -330,6 +338,7 @@
             (SiteResources.ImportSlowTimeLimit, old?.SlowTimeLimit.ToString(), next.SlowTimeLimit.ToString()),
             (SiteResources.MemoryLimit, old?.MemoryLimit.ToString(), next.MemoryLimit.ToString()),
             (SiteResources.StaffChecker, old?.CheckerId.ToString(), next.CheckerId.ToString()),
+            (SiteResources.StaffOpenTests, row.Original?.Tests.Count(t => t.IsOpen).ToString(), row.OpenTestCount.ToString()),
             (SiteResources.StaffActive, old is null ? null : old.IsActive ? SiteResources.StaffYes : SiteResources.StaffNo,
                 next.IsActive ? SiteResources.StaffYes : SiteResources.StaffNo)
         ];

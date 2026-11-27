@@ -31,11 +31,6 @@
         <label for="material-zip" class="form-label">ZIP</label>
         <InputFile id="material-zip" class="form-control" accept=".zip" OnChange="SelectFile" />
     </div>
-    <div class="form-check mb-2">
-        <input id="material-pdf" type="checkbox" class="form-check-input" @bind="_regeneratePdf" @bind:after="ResetPreview" />
-        <label for="material-pdf" class="form-check-label">@SiteResources.MaterialRegeneratePdf</label>
-    </div>
-    <p class="form-text">@SiteResources.MaterialRegenerateHelp</p>
     <button class="btn btn-primary mb-3" disabled="@(_file is null)" @onclick="PreviewAsync">@SiteResources.MaterialPreview</button>
 </fieldset>
 @if (_rows is not null)
@@ -68,7 +63,7 @@
                 {
                     <details class="mb-2">
                         <summary>@change.Name – <span class="@(change.IsDeletion ? "text-danger" : null)">@ChangeLabel(change)</span></summary>
-                        @if (!change.IsPdf)
+                        @if (!change.IsTestData)
                         {
                             <div class="row g-3 mt-1">
                                 <div class="col-md-6"><h3 class="h6">@SiteResources.MaterialBefore</h3><pre class="overflow-auto">@ShortText(change.Before)</pre></div>
@@ -102,7 +97,7 @@
     private IBrowserFile? _file;
     private IReadOnlyList<MaterialImportRow>? _rows;
     private readonly HashSet<MaterialImportRow> _selected = [];
-    private bool _regeneratePdf, _busy, _confirm, _leaving;
+    private bool _busy, _confirm, _leaving;
     private string? _error, _status;
     private MaterialImportRow[] SelectedRows => _rows?.Where(r => r.CanSave && _selected.Contains(r)).ToArray() ?? [];
     private bool HasPending => _busy || _rows?.Any(r => r.CanSave) == true;
@@ -114,7 +109,7 @@
         if (selected) _selected.Add(row); else _selected.Remove(row);
     }
     private static string? ShortText(string? text) => text is { Length: > 4000 } ? text[..4000] : text;
-    private static string ChangeLabel(MaterialChange change) => change.IsPdf ? SiteResources.MaterialGenerated
+    private static string ChangeLabel(MaterialChange change) => change.IsTestData ? SiteResources.MaterialReplaced
         : change.IsDeletion ? SiteResources.MaterialDeleted
         : string.IsNullOrWhiteSpace(change.Before) ? SiteResources.MaterialAdded : SiteResources.MaterialReplaced;
 
@@ -126,7 +121,7 @@
         try
         {
             await using var stream = _file.OpenReadStream(Options.Value.MaxZipBytes, _lifetime.Token);
-            _rows = await Import.PreviewAsync((await AuthenticationState).User, stream, _regeneratePdf, _lifetime.Token);
+            _rows = await Import.PreviewAsync((await AuthenticationState).User, stream, _lifetime.Token);
             foreach (var row in _rows.Where(r => r.CanSave)) _selected.Add(row);
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException or System.Text.Json.JsonException)

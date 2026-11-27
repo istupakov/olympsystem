@@ -29,10 +29,38 @@ public sealed class MaterialImportTests(ContestServiceFixture site) : IClassFixt
     }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     private static (string, byte[]) Manifest(Contest contest) => ($"{contest.Abbr}/contest.json", JsonSerializer.SerializeToUtf8Bytes(new { id = contest.Id }));
-    private async Task<IReadOnlyList<MaterialImportRow>> PreviewAsync(MaterialImportService service, byte[] zip, bool pdf = false)
+    private async Task<IReadOnlyList<MaterialImportRow>> PreviewAsync(MaterialImportService service, byte[] zip)
     {
         using var stream = new MemoryStream(zip);
-        return await service.PreviewAsync(Admin, stream, pdf, Token);
+        return await service.PreviewAsync(Admin, stream, Token);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnchangedExportPreservesWhitespaceInContestTeamAndRosterNames(bool storedRoster)
+    {
+        var contest = await site.AddContestAsync();
+        var member = await site.AddUserAsync();
+        await using var scope = site.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
+        db.Attach(contest);
+        db.Attach(member);
+        contest.Name = " Contest with spaces ";
+        member.Name = " Member with spaces ";
+        var participant = TestEntities.CreateCompetitor(contest, " Team with spaces ");
+        participant.Members.Add(member);
+        if (storedRoster) participant.MemberInfos = $" Member with spaces ;{member.Id}; Guest with spaces ;";
+        db.Competitors.Add(participant);
+        await db.SaveChangesAsync(Token);
+        var export = await scope.ServiceProvider.GetRequiredService<ContestExportService>()
+            .ExportAsync(contest.Id, new(Participants: true), Token);
+        await using var archive = export.Stream;
+        var service = scope.ServiceProvider.GetRequiredService<MaterialImportService>();
+        var row = Assert.Single(await service.PreviewAsync(Admin, archive, Token));
+        Assert.Null(row.Error);
+        Assert.Empty(row.Changes);
+        Assert.False(row.CanSave);
     }
 
     [Fact]
@@ -194,7 +222,7 @@ public sealed class MaterialImportTests(ContestServiceFixture site) : IClassFixt
             ($"{contest.Abbr}/statements.pdf", "%PDF-ignored"u8.ToArray()));
         var row = Assert.Single(await PreviewAsync(service, zip));
         Assert.Null(row.Error);
-        Assert.Equal(5, row.Changes.Count);
+        Assert.Equal(6, row.Changes.Count);
         Assert.True(row.Changes.Single(c => c.Name == "tables/final.html").IsDeletion);
         Assert.Equal("Old description", await db.Contests.AsNoTracking().Where(c => c.Id == contest.Id).Select(c => c.Description).SingleAsync(Token));
         await service.SaveAsync(Admin, row, Token);
@@ -208,7 +236,7 @@ public sealed class MaterialImportTests(ContestServiceFixture site) : IClassFixt
         Assert.Equal("%PDF-original"u8.ToArray(), stored.ProblemPdf!.Data);
         var savedProblem = Assert.Single(stored.Problems);
         Assert.Equal(Olymp.Tests.Statements.StatementTests.Source, savedProblem.Text);
-        Assert.Equal(problem.TimeLimit, savedProblem.TimeLimit);
+        Assert.Equal(999, savedProblem.TimeLimit);
         Assert.Equal(testId, Assert.Single(savedProblem.Tests).Id);
         var unchanged = Assert.Single(await PreviewAsync(service, zip));
         Assert.Empty(unchanged.Changes);
@@ -251,7 +279,7 @@ public sealed class MaterialImportTests(ContestServiceFixture site) : IClassFixt
         byte[] zip = ProblemArchives.Zip(Manifest(contest), ($"{contest.Abbr}/description.html", "imported"u8.ToArray()),
             ($"{contest.Abbr}/tables/final.html", "<table>new</table>"u8.ToArray()));
         using var forbidden = new MemoryStream(zip);
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.PreviewAsync(Actor(RoleNames.Jury), forbidden, false, Token));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.PreviewAsync(Actor(RoleNames.Jury), forbidden, Token));
         var row = Assert.Single(await PreviewAsync(service, zip));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.SaveAsync(Actor(RoleNames.Jury), row, Token));
         await db.Contests.Where(c => c.Id == contest.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.Description, "concurrent"), Token);
@@ -289,46 +317,4 @@ public sealed class MaterialImportTests(ContestServiceFixture site) : IClassFixt
         Assert.Null(await db.Contests.Where(c => c.Id == contest.Id).Select(c => c.Description).SingleAsync(Token));
     }
 
-    [Fact]
-    public async Task GeneratesPdfBeforeSavingEvenForUnchangedStatementsAndDetectsChangedExamples()
-    {
-        var contest = await site.AddContestAsync();
-        await using var scope = site.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
-        db.Attach(contest);
-        var problem = TestEntities.CreateProblem(contest);
-        problem.Text = Olymp.Tests.Statements.StatementTests.Source;
-        problem.Tests.Add(new Test { Number = 1, Problem = problem, IsActive = true, IsOpen = true, Input = "1\n"u8.ToArray(), Output = "2\n"u8.ToArray() });
-        var inactive = TestEntities.CreateProblem(contest, 2);
-        inactive.IsActive = false;
-        db.Problems.AddRange(problem, inactive);
-        await db.SaveChangesAsync(Token);
-        var service = scope.ServiceProvider.GetRequiredService<MaterialImportService>();
-        var zip = ProblemArchives.Zip(Manifest(contest));
-        var row = Assert.Single(await PreviewAsync(service, zip, true));
-        Assert.Null(row.Error);
-        Assert.True(Assert.Single(row.Changes).IsPdf);
-        Assert.Null(await db.Contests.Where(c => c.Id == contest.Id).Select(c => c.ProblemPdfId).SingleAsync(Token));
-        await db.Tests.Where(t => t.ProblemId == problem.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.Input, "*"u8.ToArray()), Token);
-        await Assert.ThrowsAsync<OperationValidationException>(() => service.SaveAsync(Admin, row, Token));
-        row = Assert.Single(await PreviewAsync(service, zip, true));
-        await service.SaveAsync(Admin, row, Token);
-        byte[] stored = await db.Contests.Where(c => c.Id == contest.Id).Select(c => c.ProblemPdf!.Data).SingleAsync(Token);
-        Assert.True(stored.AsSpan().StartsWith("%PDF-"u8));
-    }
-
-    [Fact]
-    public async Task PdfFailureLeavesDescriptionAndTablesUntouched()
-    {
-        var contest = await site.AddContestAsync();
-        await using var scope = site.Services.CreateAsyncScope();
-        var service = scope.ServiceProvider.GetRequiredService<MaterialImportService>();
-        var row = Assert.Single(await PreviewAsync(service, ProblemArchives.Zip(Manifest(contest),
-            ($"{contest.Abbr}/description.html", "new"u8.ToArray()), ($"{contest.Abbr}/tables/final.html", "<table>new</table>"u8.ToArray())), true));
-        Assert.NotNull(row.Error);
-        await Assert.ThrowsAsync<OperationValidationException>(() => service.SaveAsync(Admin, row, Token));
-        var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
-        Assert.Null(await db.Contests.Where(c => c.Id == contest.Id).Select(c => c.Description).SingleAsync(Token));
-        Assert.Null(await db.Contests.Where(c => c.Id == contest.Id).Select(c => c.FinalTableId).SingleAsync(Token));
-    }
 }

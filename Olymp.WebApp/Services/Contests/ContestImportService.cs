@@ -58,14 +58,17 @@ public sealed class ContestImportRow
             (original is not null || source.Tests.Count != 0) && (data.IsActive ?? original?.IsActive ?? true));
         TimeLimit = Parameters.TimeLimit;
         SlowTimeLimit = Parameters.SlowTimeLimit;
-        int open = data.OpenTestCount ?? (source.Tests.Count == 0 ? 0 : 1);
+        int open = data.OpenTestCount ?? original?.Tests.Count(t => t.IsOpen) ?? (source.Tests.Count == 0 ? 0 : 1);
+        _openTestCount = open;
+        _hasOpenCountOverride = data.OpenTestCount.HasValue;
         Tests = [.. source.Tests.Select((test, i) => new ImportTest(test.Number, test.Input, test.Output, i < open,
             data.InactiveTests?.Contains(test.Number) != true,
             data.Scores is not null && data.Scores.TryGetValue(test.Number, out int score) ? score : null,
             data.TestComments?.GetValueOrDefault(test.Number)))];
-        if (source.Tests.Count == 0)
+        if (!SuppliesTests)
             Tests = [.. original?.Tests.OrderBy(t => t.Number).Select(t => new ImportTest(t.Number, t.Input, t.Output, t.IsOpen, t.IsActive, t.Score, t.Comment)) ?? []];
         else NormalizeTests(ImportLineEndings.Crlf);
+        if (!SuppliesTests && data.OpenTestCount.HasValue && data.OpenTests is null) ApplyOpenCount();
         Solutions = [.. source.Solutions.OrderBy(s => s.Filename, StringComparer.Ordinal).Select(s => new ImportSolution(s))];
         Validator = source.Validator is { } validator ? new(new(ReferenceSolutionFiles.ValidatorFilename, validator)) : null;
     }
@@ -79,14 +82,29 @@ public sealed class ContestImportRow
     internal int NormalizationVersion { get; private set; }
     internal ImportParameters? SavedParameters { get; set; }
     public string Folder => Source.Folder;
-    public bool SuppliesTests => Source.Tests.Count != 0;
+    public bool SuppliesTests => Source.Manifest.TestsComplete != false && Source.Tests.Count != 0;
+    public bool HasPartialTests => Source.Manifest.TestsComplete == false;
+    private int _openTestCount;
+    private bool _hasOpenCountOverride;
+    public int OpenTestCount
+    {
+        get => _openTestCount;
+        set { _openTestCount = value; _hasOpenCountOverride = true; ApplyOpenCount(); }
+    }
+    private void ApplyOpenCount() => Tests = [.. Tests.Select((test, index) => test with { IsOpen = index < _openTestCount })];
+    internal void RefreshRetainedTests(ContestImportRow refreshed)
+    {
+        Tests = refreshed.Tests;
+        if (_hasOpenCountOverride) ApplyOpenCount();
+        else _openTestCount = refreshed.OpenTestCount;
+    }
     public bool SuppliesStatement => Source.Statement is not null;
     public string? Statement { get; internal set; }
     public StatementDocument? Document { get; internal set; }
     public bool TestsChanged => AddedTests.Any() || RemovedTests.Any() || ChangedTests.Any();
-    public bool RequiresReferenceChecks => TestsChanged || Original is null || Proposed.TimeLimit != Original.TimeLimit
+    public bool RequiresReferenceChecks => (SuppliesTests && TestsChanged) || Original is null || Proposed.TimeLimit != Original.TimeLimit
         || Proposed.SlowTimeLimit != Original.SlowTimeLimit || Proposed.MemoryLimit != Original.MemoryLimit || Proposed.CheckerId != Original.CheckerId;
-    public bool RequiresValidatorCheck => TestsChanged || Validator is { AlreadySaved: false };
+    public bool RequiresValidatorCheck => (SuppliesTests && TestsChanged) || Validator is { AlreadySaved: false };
     public int? Id => Original?.Id ?? Source.Manifest.Id;
     public string Label => string.IsNullOrWhiteSpace(Parameters.Name) ? Folder : $"{Parameters.Number}. {Parameters.Name}";
     public ImportParameters Parameters { get; internal set; }
@@ -151,9 +169,21 @@ public sealed class ContestImportRow
     public IEnumerable<int> RemovedTests => Original?.Tests.Where(old => Tests.All(t => t.Number != old.Number)).Select(t => t.Number) ?? [];
     public IEnumerable<int> ChangedTests => Tests.Where(t => Original?.Tests.Any(old => old.Number == t.Number && !SameTest(old, t)) == true).Select(t => t.Number);
 
+    internal bool PartialTestsMatch()
+    {
+        if (!HasPartialTests || Source.Tests.Count == 0) return true;
+        var original = Original?.Tests.ToDictionary(t => t.Number);
+        return original is not null && Source.Tests.All(test => original.TryGetValue(test.Number, out var saved)
+            && NormalizeLineEndings(test.Input, ImportLineEndings.Lf).AsSpan().SequenceEqual(NormalizeLineEndings(saved.Input, ImportLineEndings.Lf))
+            && NormalizeLineEndings(test.Output, ImportLineEndings.Lf).AsSpan().SequenceEqual(NormalizeLineEndings(saved.Output, ImportLineEndings.Lf)));
+    }
+
     internal void CheckParameters()
     {
         StateErrors.Remove(SiteResources.ImportInvalidParameters);
+        StateErrors.Remove(SiteResources.ImportOpenCountInvalid);
+        if (OpenTestCount < (Proposed.IsActive ? 1 : 0) || OpenTestCount > Tests.Count)
+            StateErrors.Add(SiteResources.ImportOpenCountInvalid);
         if ((!Id.HasValue && Source.Manifest.Number is null) || Parameters.Number < 0
             || string.IsNullOrWhiteSpace(Parameters.Name) || TimeLimit <= 0 || SlowTimeLimit <= 0 || Parameters.MemoryLimit <= 0)
             StateErrors.Add(SiteResources.ImportInvalidParameters);
@@ -288,7 +318,7 @@ public sealed partial class ContestImportService(OlympContext context, ICheckerM
         row.Parameters = refreshed.Parameters;
         row.Statement = refreshed.Statement;
         row.Document = refreshed.Document;
-        if (!row.SuppliesTests) row.Tests = refreshed.Tests;
+        if (!row.SuppliesTests) row.RefreshRetainedTests(refreshed);
         row.Original = original;
         row.Snapshot = Snapshot(original);
         await LoadReferenceSolutionsAsync(row, token);
@@ -329,6 +359,8 @@ public sealed partial class ContestImportService(OlympContext context, ICheckerM
         if (row.Source.Error is { } error) row.StateErrors.Add(string.Format(SiteResources.ImportArchiveError, error));
         if (m.Id.HasValue && row.Original is null) row.StateErrors.Add(SiteResources.ImportUnknownId);
         row.CheckParameters();
+        if (row.HasPartialTests && row.Original is null) row.StateErrors.Add(SiteResources.ImportPartialNew);
+        if (!row.PartialTestsMatch()) row.StateErrors.Add(SiteResources.ImportPartialMismatch);
         if (row.Document is { } document)
         {
             foreach (var diagnostic in document.Diagnostics)
@@ -337,9 +369,8 @@ public sealed partial class ContestImportService(OlympContext context, ICheckerM
                 row.StateWarnings.Add(string.Format(SiteResources.ImportStatementNameMismatch, m.Name, document.Title, row.Parameters.Name));
         }
         if (row.Proposed.IsActive && row.Tests.Count == 0) row.StateErrors.Add(SiteResources.ImportEmptyActive);
-        if ((row.SuppliesTests || row.Original is null) && m.OpenTests is not null) row.StateErrors.Add(SiteResources.ImportOpenTests);
-        int open = m.OpenTestCount ?? (row.Tests.Count == 0 ? 0 : 1);
-        if ((row.SuppliesTests || row.Original is null) && (open < 0 || open > row.Tests.Count || m.Scores?.Any(x => x.Value < 0 || row.Tests.All(t => t.Number != x.Key)) == true
+        if (m.OpenTests is not null) row.StateErrors.Add(SiteResources.ImportOpenTests);
+        if ((row.SuppliesTests || row.Original is null) && (m.Scores?.Any(x => x.Value < 0 || row.Tests.All(t => t.Number != x.Key)) == true
             || m.Scores?.Values.Sum(x => (long)x) > int.MaxValue
             || m.InactiveTests?.Any(x => row.Tests.All(t => t.Number != x)) == true
             || m.TestComments?.Any(x => row.Tests.All(t => t.Number != x.Key)) == true))
@@ -567,12 +598,17 @@ public sealed partial class ContestImportService(OlympContext context, ICheckerM
                         ? await context.Problems.AsTracking().Where(p => p.Id == id && p.ContestId == preview.ContestId).Include(p => p.Tests).SingleAsync(token)
                         : new Problem { ContestId = preview.ContestId, Contest = null!, Name = "", Checker = null!, Tests = [], Submissions = [], Messages = [] };
                     if (row.Id is null) context.Problems.Add(p);
-                    else if (row.TestsChanged) { context.Tests.RemoveRange(p.Tests); p.Tests.Clear(); }
+                    else if (row.TestsChanged && row.SuppliesTests) { context.Tests.RemoveRange(p.Tests); p.Tests.Clear(); }
+                    if (!row.SuppliesTests && row.Original is not null)
+                    {
+                        foreach (var test in p.Tests)
+                            test.IsOpen = row.Tests.Single(t => t.Number == test.Number).IsOpen;
+                    }
                     var data = row.Proposed;
                     p.Number = data.Number; p.Name = data.Name; p.TimeLimit = data.TimeLimit; p.SlowTimeLimit = data.SlowTimeLimit;
                     p.MemoryLimit = data.MemoryLimit; p.CheckerId = data.CheckerId; p.IsActive = data.IsActive;
                     p.Text = row.Statement;
-                    foreach (var t in row.Tests.Where(_ => row.Original is null || row.TestsChanged))
+                    foreach (var t in row.Tests.Where(_ => row.Original is null || (row.TestsChanged && row.SuppliesTests)))
                         p.Tests.Add(new Test
                         {
                             Problem = p,

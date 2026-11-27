@@ -12,6 +12,38 @@ public class MaterialArchiveTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData("timeLimit", "0")]
+    [InlineData("slowTimeLimit", "-1")]
+    [InlineData("memoryLimit", "null")]
+    [InlineData("timeLimit", "1.5")]
+    [InlineData("memoryLimit", "\"128\"")]
+    public async Task InvalidLimitsOnlyRejectTheirContest(string field, string value)
+    {
+        using var stream = new MemoryStream(Zip(
+            ("bad/contest.json", "{\"id\":1}"u8.ToArray()),
+            ("bad/problem01/problem.json", Encoding.UTF8.GetBytes($"{{\"id\":2,\"{field}\":{value}}}")),
+            ("good/contest.json", "{\"id\":3}"u8.ToArray())));
+        var rows = await MaterialArchive.ReadAsync(stream, new(), Token);
+        Assert.NotNull(rows.Single(r => r.ContestId == 1).Error);
+        Assert.Null(rows.Single(r => r.ContestId == 3).Error);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IncompleteOrDuplicateTestPairsOnlyRejectTheirContest(bool duplicate)
+    {
+        using var stream = new MemoryStream(Zip(
+            ("bad/contest.json", "{\"id\":1}"u8.ToArray()),
+            ("bad/problem01/problem.json", "{\"id\":2}"u8.ToArray()),
+            ("bad/problem01/tests/input01.txt", [0]),
+            (duplicate ? "bad/problem01/tests/input1.txt" : "bad/ignored", [1]),
+            ("good/contest.json", "{\"id\":3}"u8.ToArray())));
+        var rows = await MaterialArchive.ReadAsync(stream, new(), Token);
+        Assert.NotNull(rows.Single(r => r.ContestId == 1).Error);
+        Assert.Null(rows.Single(r => r.ContestId == 3).Error);
+    }
     [Fact]
     public async Task ReadsNamesAndPartialParticipantStatusesWithoutDefaultingMissingFields()
     {
@@ -20,9 +52,39 @@ public class MaterialArchiveTests
             ("one/participants.jsonl", "\n{\"id\":12,\"name\":\" New team \",\"isApproved\":false,\"isOutOfCompetition\":true}\n{\"id\":13,\"isDisqualified\":false}\n"u8.ToArray())));
         var row = Assert.Single(await MaterialArchive.ReadAsync(stream, new(), Token));
         Assert.Null(row.Error);
-        Assert.Equal("New contest", row.Name);
-        Assert.Equal(new ParticipantMaterials(12, "New team", false, true, null), row.Participants[0]);
+        Assert.Equal(" New contest ", row.Name);
+        Assert.Equal(new ParticipantMaterials(12, " New team ", false, true, null), row.Participants[0]);
         Assert.Equal(new ParticipantMaterials(13, null, null, null, false), row.Participants[1]);
+    }
+
+    [Fact]
+    public async Task OpenTestListTakesPrecedenceOverCountAndIsSorted()
+    {
+        using var stream = new MemoryStream(Zip(
+            ("one/contest.json", "{\"id\":1}"u8.ToArray()),
+            ("one/problem01/problem.json", "{\"id\":2,\"openTests\":[7,2],\"openTestCount\":-1}"u8.ToArray())));
+        var row = Assert.Single(await MaterialArchive.ReadAsync(stream, new(), Token));
+        Assert.Null(row.Error);
+        Assert.Null(row.OpenTests[2].Count);
+        Assert.Equal([2, 7], row.OpenTests[2].Numbers);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("\"1\"")]
+    [InlineData("[\"1\"]")]
+    [InlineData("[1,1]")]
+    [InlineData("[0]")]
+    [InlineData("[-1]")]
+    [InlineData("[1.5]")]
+    [InlineData("[2147483648]")]
+    public async Task InvalidOpenTestListsRejectTheirContest(string numbers)
+    {
+        using var stream = new MemoryStream(Zip(
+            ("one/contest.json", "{\"id\":1}"u8.ToArray()),
+            ("one/problem01/problem.json", Encoding.UTF8.GetBytes($"{{\"id\":2,\"openTests\":{numbers}}}"))));
+        Assert.NotNull(Assert.Single(await MaterialArchive.ReadAsync(stream, new(), Token)).Error);
     }
 
     [Theory]
@@ -66,6 +128,7 @@ public class MaterialArchiveTests
             ("old/problem01/statement.md", []),
             ("old/statements.pdf", [255]),
             ("old/problem01/tests/input001.txt", [255]),
+            ("old/problem01/tests/output001.txt", [0]),
             ("new/contest.json", "{\"id\":2}"u8.ToArray())));
         var rows = await MaterialArchive.ReadAsync(stream, new(), Token);
         Assert.Equal(2, rows.Count);
@@ -96,6 +159,21 @@ public class MaterialArchiveTests
         var rows = await MaterialArchive.ReadAsync(stream, new(), Token);
         Assert.NotNull(rows.Single(r => r.Folder == "bad").Error);
         Assert.Null(rows.Single(r => r.Folder == "good").Error);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("42")]
+    public async Task InvalidProblemManifestRootOnlyRejectsItsContest(string metadata)
+    {
+        using var stream = new MemoryStream(Zip(
+            ("bad/contest.json", "{\"id\":1}"u8.ToArray()),
+            ("bad/problem01/problem.json", Encoding.UTF8.GetBytes(metadata)),
+            ("good/contest.json", "{\"id\":2}"u8.ToArray())));
+        var rows = await MaterialArchive.ReadAsync(stream, new(), Token);
+        Assert.NotNull(rows.Single(r => r.ContestId == 1).Error);
+        Assert.Null(rows.Single(r => r.ContestId == 2).Error);
     }
 
     [Fact]

@@ -8,10 +8,20 @@ public sealed record ContestMaterials(string Folder, int? ContestId, IReadOnlyDi
     IReadOnlyDictionary<int, string> Statements, string? Error = null)
 {
     public string? Name { get; init; }
+    public IReadOnlyDictionary<int, OpenTestMaterials> OpenTests { get; init; } = new Dictionary<int, OpenTestMaterials>();
+    public IReadOnlyDictionary<int, ProblemMaterials> Problems { get; init; } = new Dictionary<int, ProblemMaterials>();
     public IReadOnlyList<ParticipantMaterials> Participants { get; init; } = [];
 }
 
-public sealed record ParticipantMaterials(int Id, string? Name, bool? IsApproved, bool? IsOutOfCompetition, bool? IsDisqualified);
+public sealed record ParticipantMaterials(int Id, string? Name, bool? IsApproved, bool? IsOutOfCompetition, bool? IsDisqualified)
+{
+    public IReadOnlyList<MemberMaterials>? Members { get; init; }
+}
+public sealed record ProblemMaterials(int? TimeLimit, int? SlowTimeLimit, int? MemoryLimit, IReadOnlyList<ImportedTest> Tests);
+
+public sealed record OpenTestMaterials(int? Count, IReadOnlyList<int>? Numbers);
+
+public sealed record MemberMaterials(string Name, int? UserId, bool HasUserId);
 
 public static class MaterialArchive
 {
@@ -39,12 +49,44 @@ public static class MaterialArchive
                 foreach (string path in new[] { "description.html", "tables/final.html", "tables/official.html" })
                     if (files.TryGetValue(prefix + path, out var entry)) materials.Add(path, await ImportArchive.ReadUtf8Async(entry, token));
                 var statements = new Dictionary<int, string>();
-                foreach (string path in files.Keys.Where(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                    && p[prefix.Length..].Split('/').Length == 2 && p.EndsWith("/statement.md", StringComparison.OrdinalIgnoreCase)))
+                var openTests = new Dictionary<int, OpenTestMaterials>();
+                var problems = new Dictionary<int, ProblemMaterials>();
+                var folders = files.Keys.Where(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    && p[prefix.Length..].Split('/').Length == 2
+                    && (p.EndsWith("/problem.json", StringComparison.OrdinalIgnoreCase) || p.EndsWith("/statement.md", StringComparison.OrdinalIgnoreCase)))
+                    .Select(p => p[..p.LastIndexOf('/')]).Distinct(StringComparer.OrdinalIgnoreCase);
+                foreach (string folder in folders)
                 {
-                    string problemManifest = path[..^"statement.md".Length] + "problem.json";
-                    int problemId = await ReadIdAsync(problemManifest);
-                    if (!statements.TryAdd(problemId, await archive.ReadStatementAsync(path, token)))
+                    if (!files.TryGetValue(folder + "/problem.json", out var problemFile))
+                        throw new InvalidDataException(SiteResources.MaterialMissingId);
+                    using var problemJson = JsonDocument.Parse(await ImportArchive.ReadEntryAsync(problemFile, token));
+                    int problemId = ReadId(problemJson.RootElement);
+                    if (!problems.TryAdd(problemId, new(ReadLimit(problemJson.RootElement, "timeLimit"),
+                        ReadLimit(problemJson.RootElement, "slowTimeLimit"), ReadLimit(problemJson.RootElement, "memoryLimit"),
+                        await archive.ReadTestsAsync(folder, int.MaxValue, token))))
+                        throw new InvalidDataException(SiteResources.MaterialDuplicateId);
+                    string statementPath = folder + "/statement.md";
+                    if (files.ContainsKey(statementPath))
+                        statements.Add(problemId, await archive.ReadStatementAsync(statementPath, token));
+                    OpenTestMaterials selection;
+                    if (problemJson.RootElement.TryGetProperty("openTests", out var numbers))
+                    {
+                        if (numbers.ValueKind != JsonValueKind.Array)
+                            throw new InvalidDataException(SiteResources.MaterialOpenTestsInvalid);
+                        var values = new HashSet<int>();
+                        foreach (var number in numbers.EnumerateArray())
+                            if (number.ValueKind != JsonValueKind.Number || !number.TryGetInt32(out int value) || value <= 0 || !values.Add(value))
+                                throw new InvalidDataException(SiteResources.MaterialOpenTestsInvalid);
+                        selection = new(null, [.. values.Order()]);
+                    }
+                    else
+                    {
+                        if (!problemJson.RootElement.TryGetProperty("openTestCount", out var count)) continue;
+                        if (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out int value) || value < 0)
+                            throw new InvalidDataException(SiteResources.ImportOpenCountInvalid);
+                        selection = new(value, null);
+                    }
+                    if (!openTests.TryAdd(problemId, selection))
                         throw new InvalidDataException(SiteResources.MaterialDuplicateId);
                 }
                 var participants = new List<ParticipantMaterials>();
@@ -60,10 +102,11 @@ public static class MaterialArchive
                         int id = ReadId(item);
                         if (!ids.Add(id)) throw new InvalidDataException(SiteResources.MaterialDuplicateId);
                         participants.Add(new(id, ReadName(item), ReadFlag(item, "isApproved"),
-                            ReadFlag(item, "isOutOfCompetition"), ReadFlag(item, "isDisqualified")));
+                            ReadFlag(item, "isOutOfCompetition"), ReadFlag(item, "isDisqualified"))
+                        { Members = ReadMembers(item) });
                     }
                 }
-                result.Add(new(prefix.TrimEnd('/'), contestId, materials, statements) { Name = name, Participants = participants });
+                result.Add(new(prefix.TrimEnd('/'), contestId, materials, statements) { Name = name, Participants = participants, OpenTests = openTests, Problems = problems });
             }
             catch (Exception exception) when (exception is InvalidDataException or JsonException or System.Text.DecoderFallbackException)
             {
@@ -74,12 +117,37 @@ public static class MaterialArchive
         var duplicates = result.Where(r => r.ContestId.HasValue).GroupBy(r => r.ContestId).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
         return [.. result.Select(r => duplicates.Contains(r.ContestId) ? r with { Error = SiteResources.MaterialDuplicateId } : r)];
 
-        async Task<int> ReadIdAsync(string path)
+    }
+
+    private static int? ReadLimit(JsonElement item, string field)
+    {
+        if (!item.TryGetProperty(field, out var value)) return null;
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int limit) || limit <= 0)
+            throw new InvalidDataException(string.Format(SiteResources.MaterialInvalidField, field));
+        return limit;
+    }
+
+    private static List<MemberMaterials>? ReadMembers(JsonElement item)
+    {
+        if (!item.TryGetProperty("members", out var members)) return null;
+        if (members.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException(string.Format(SiteResources.MaterialInvalidField, "members"));
+        var result = new List<MemberMaterials>();
+        foreach (var member in members.EnumerateArray())
         {
-            if (!files.TryGetValue(path, out var entry)) throw new InvalidDataException(SiteResources.MaterialMissingId);
-            using var json = JsonDocument.Parse(await ImportArchive.ReadEntryAsync(entry, token));
-            return ReadId(json.RootElement);
+            if (member.ValueKind != JsonValueKind.Object || ReadName(member) is not { } name || name.Contains(';'))
+                throw new InvalidDataException(string.Format(SiteResources.MaterialInvalidField, "members.name"));
+            bool hasId = member.TryGetProperty("userId", out var id);
+            int? userId = null;
+            if (hasId && id.ValueKind != JsonValueKind.Null)
+            {
+                if (id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out int value) || value <= 0)
+                    throw new InvalidDataException(string.Format(SiteResources.MaterialInvalidField, "members.userId"));
+                userId = value;
+            }
+            result.Add(new(name, userId, hasId));
         }
+        return result;
     }
 
     private static int ReadId(JsonElement item)
@@ -95,7 +163,7 @@ public static class MaterialArchive
         if (!item.TryGetProperty("name", out var name)) return null;
         if (name.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(name.GetString()))
             throw new InvalidDataException(string.Format(SiteResources.MaterialInvalidField, "name"));
-        return name.GetString()!.Trim();
+        return name.GetString()!;
     }
 
     private static bool? ReadFlag(JsonElement item, string field)
