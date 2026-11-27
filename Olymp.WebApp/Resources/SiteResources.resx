@@ -916,7 +916,7 @@
   <data name="ImportValidatorRejected" xml:space="preserve"><value>Input validation failed on active tests.</value></data>
   <data name="ImportLimits" xml:space="preserve"><value>Time limits for execution and saving</value></data>
   <data name="ImportLineEndings" xml:space="preserve"><value>Test file line endings</value></data>
-  <data name="ImportTestLineEndings" xml:space="preserve"><value>Input and output test files are normalized to the selected line endings before checking and saving.</value></data>
+  <data name="ImportTestLineEndings" xml:space="preserve"><value>Supplied input and output files are normalized before checking and saving. A problem's testNormalization settings override the selected line endings.</value></data>
   <data name="ImportUnchanged" xml:space="preserve"><value>No changes</value></data>
   <data name="ImportSolutions" xml:space="preserve"><value>Jury solutions</value></data>
   <data name="ImportNoSolutions" xml:space="preserve"><value>No solution files in solutions/ and no saved reference solutions.</value></data>
@@ -1030,7 +1030,7 @@
     <value>Import contest materials</value>
   </data>
   <data name="MaterialImportHelp" xml:space="preserve">
-    <value>Update materials of existing contests by ID with a preview. Supplied test files update only tests that are open after import; PDFs and ZIPs are rebuilt separately.</value>
+    <value>Update materials of existing contests by ID with a preview. Supplied test files update only open tests. Explicit testNormalization settings apply to all tests of a problem, including stored tests.</value>
   </data>
   <data name="MaterialArchiveStructure" xml:space="preserve">
     <value>Each contest must have its own folder with contest.json.</value>
@@ -1202,4 +1202,26 @@
   <data name="ImportOpenCountHelp" xml:space="preserve"><value>The first N tests in test number order are open. Active problems require at least one open test.</value></data>
   <data name="MaterialOpenTestsInvalid" xml:space="preserve"><value>openTests must contain distinct positive test numbers that exist in this problem.</value></data>
   <data name="MaterialTestMissing" xml:space="preserve"><value>The archive contains an unknown test number.</value></data>
+  <data name="ContestBatchPdf" xml:space="preserve"><value>Rebuild statement PDFs</value></data>
+  <data name="ContestBatchDelete" xml:space="preserve"><value>Delete tests ZIPs</value></data>
+  <data name="ContestBatchConfirm" xml:space="preserve"><value>{0}. Contests: {1}. Existing files will be replaced or deleted. Continue?</value></data>
+  <data name="ContestBatchResult" xml:space="preserve"><value>Result</value></data>
+  <data name="ContestBatchSkipped" xml:space="preserve"><value>Skipped</value></data>
+  <data name="ContestBatchNoZip" xml:space="preserve"><value>No saved tests ZIP.</value></data>
+  <data name="ContestBatchComplete" xml:space="preserve"><value>Completed: {0}; skipped: {1}; failed: {2}.</value></data>
+  <data name="ContestMaintenance" xml:space="preserve"><value>Contest maintenance</value></data>
+  <data name="ContestBatchPdfHelp" xml:space="preserve"><value>Rebuild PDFs for non-hidden contests with at least one non-empty active statement, including archived contests.</value></data>
+  <data name="ContestBatchZipHelp" xml:space="preserve"><value>Remove saved tests ZIPs from selected contests, including hidden and archived contests.</value></data>
+  <data name="TestFormatTitle" xml:space="preserve"><value>Check test format</value></data>
+  <data name="TestFormatHelp" xml:space="preserve"><value>Check all contests and tests, including hidden contests and inactive tests. Compare against CRLF normalization with all cleanup options enabled. Data is not changed; findings may be intentional test content.</value></data>
+  <data name="TestFormatSummary" xml:space="preserve"><value>Files checked: {0}; would change: {1}; files with unusual bytes: {2}.</value></data>
+  <data name="TestFormatChanged" xml:space="preserve"><value>Would change: {0} files</value></data>
+  <data name="TestFormatNumbers" xml:space="preserve"><value>{0} files; tests: {1}.</value></data>
+  <data name="TestFormatLineEndings" xml:space="preserve"><value>Line endings differ from CRLF</value></data>
+  <data name="TestFormatFinalNewline" xml:space="preserve"><value>Missing final newline</value></data>
+  <data name="TestFormatFinalEmptyLines" xml:space="preserve"><value>Additional empty lines at the end</value></data>
+  <data name="TestFormatTrailingSpaces" xml:space="preserve"><value>Trailing spaces on lines</value></data>
+  <data name="TestFormatMultipleSpaces" xml:space="preserve"><value>Multiple consecutive spaces</value></data>
+  <data name="TestFormatTabs" xml:space="preserve"><value>Tab characters</value></data>
+  <data name="TestFormatUnusualBytes" xml:space="preserve"><value>Bytes outside visible ASCII, space, CR and LF</value></data>
 </root>

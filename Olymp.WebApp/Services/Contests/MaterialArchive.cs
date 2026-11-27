@@ -17,7 +17,11 @@ public sealed record ParticipantMaterials(int Id, string? Name, bool? IsApproved
 {
     public IReadOnlyList<MemberMaterials>? Members { get; init; }
 }
-public sealed record ProblemMaterials(int? TimeLimit, int? SlowTimeLimit, int? MemoryLimit, IReadOnlyList<ImportedTest> Tests);
+public sealed record ProblemMaterials(int? TimeLimit, int? SlowTimeLimit, int? MemoryLimit, IReadOnlyList<ImportedTest> Tests)
+{
+    public int? CheckerId { get; init; }
+    public TestNormalizationOptions? TestNormalization { get; init; }
+}
 
 public sealed record OpenTestMaterials(int? Count, IReadOnlyList<int>? Numbers);
 
@@ -61,9 +65,10 @@ public static class MaterialArchive
                         throw new InvalidDataException(SiteResources.MaterialMissingId);
                     using var problemJson = JsonDocument.Parse(await ImportArchive.ReadEntryAsync(problemFile, token));
                     int problemId = ReadId(problemJson.RootElement);
-                    if (!problems.TryAdd(problemId, new(ReadLimit(problemJson.RootElement, "timeLimit"),
-                        ReadLimit(problemJson.RootElement, "slowTimeLimit"), ReadLimit(problemJson.RootElement, "memoryLimit"),
-                        await archive.ReadTestsAsync(folder, int.MaxValue, token))))
+                    if (!problems.TryAdd(problemId, new(ReadPositiveInt(problemJson.RootElement, "timeLimit"),
+                        ReadPositiveInt(problemJson.RootElement, "slowTimeLimit"), ReadPositiveInt(problemJson.RootElement, "memoryLimit"),
+                        await archive.ReadTestsAsync(folder, int.MaxValue, token))
+                    { CheckerId = ReadPositiveInt(problemJson.RootElement, "checkerId"), TestNormalization = TestNormalizationOptions.Read(problemJson.RootElement) }))
                         throw new InvalidDataException(SiteResources.MaterialDuplicateId);
                     string statementPath = folder + "/statement.md";
                     if (files.ContainsKey(statementPath))
@@ -119,7 +124,7 @@ public static class MaterialArchive
 
     }
 
-    private static int? ReadLimit(JsonElement item, string field)
+    private static int? ReadPositiveInt(JsonElement item, string field)
     {
         if (!item.TryGetProperty(field, out var value)) return null;
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int limit) || limit <= 0)

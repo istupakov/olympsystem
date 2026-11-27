@@ -1,0 +1,120 @@
+@implements IDisposable
+@using System.Data.Common
+@using Olymp.WebApp.Services
+@using Olymp.WebApp.Services.Contests
+@inject ContestBatchService Service
+@inject ILogger<ContestBatchActions> Logger
+
+<NavigationLock ConfirmExternalNavigation="@_busy" OnBeforeInternalNavigation="BeforeNavigation" />
+<section>
+    <h2>@Label(Operation)</h2>
+    <p>@(Operation == ContestBatchOperation.RebuildPdf ? SiteResources.ContestBatchPdfHelp : SiteResources.ContestBatchZipHelp)</p>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <button class="btn btn-outline-primary" disabled="@(_busy || _prepared)" @onclick="PreviewAsync">@SiteResources.MaterialPreview</button>
+    </div>
+    <StaffFormFeedback Error="@_error" />
+    @if (_prepared)
+    {
+        <div class="alert alert-warning" role="alert">
+            <p>@string.Format(SiteResources.ContestBatchConfirm, Label(Operation), _selected.Count)</p>
+            <button class="btn btn-warning" disabled="@(_busy || _selected.Count == 0)" @onclick="RunAsync">@SiteResources.StaffConfirm</button>
+            <button class="btn btn-outline-secondary ms-2" disabled="@_busy" @onclick="() => _prepared = false">@SiteResources.StaffCancel</button>
+        </div>
+        <div class="mb-3">
+            @foreach (var item in _items)
+            {
+                <label class="form-check">
+                    <input type="checkbox" class="form-check-input" checked="@_selected.Contains(item.Id)" disabled="@_busy"
+                           @onchange="e => Select(item.Id, e.Value is true)" />
+                    <span class="form-check-label">@item.Id · @item.Name</span>
+                </label>
+            }
+        </div>
+    }
+    @if (_status is not null) { <p role="status">@_status</p> }
+    @if (_results.Count != 0)
+    {
+        <div class="table-responsive">
+            <table class="table table-sm">
+                <thead><tr><th>ID</th><th>@SiteResources.StaffName</th><th>@SiteResources.ContestBatchResult</th></tr></thead>
+                <tbody>
+                    @foreach (var row in _results)
+                    {
+                        <tr><td>@row.Item.Id</td><td>@row.Item.Name</td><td class="@(row.Error ? "text-danger" : null)">@row.Message</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public ContestBatchOperation Operation { get; set; }
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<ContestBatchItem> _items = [];
+    private readonly List<(ContestBatchItem Item, string Message, bool Error)> _results = [];
+    private readonly HashSet<int> _selected = [];
+    private bool _busy, _prepared;
+    private string? _error, _status;
+    private void BeforeNavigation(LocationChangingContext context)
+    {
+        if (_busy) context.PreventNavigation();
+    }
+    private static string Label(ContestBatchOperation operation) => operation == ContestBatchOperation.RebuildPdf
+        ? SiteResources.ContestBatchPdf : SiteResources.ContestBatchDelete;
+    private void Select(int id, bool selected)
+    {
+        if (_busy) return;
+        if (selected) _selected.Add(id); else _selected.Remove(id);
+    }
+    private async Task PreviewAsync()
+    {
+        if (_busy || _prepared) return;
+        _busy = true;
+        _error = _status = null;
+        _results.Clear();
+        try
+        {
+            _items = await Service.PreviewAsync((await AuthenticationState).User, Operation, _lifetime.Token);
+            _selected.Clear();
+            _selected.UnionWith(_items.Select(i => i.Id));
+            if (_items.Count == 0) _status = SiteResources.NoStaffContests;
+            else _prepared = true;
+        }
+        catch (UnauthorizedAccessException) { _error = SiteResources.StaffAccessDenied; }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is DbException or InvalidOperationException)
+        { Logger.LogError(exception, "Could not prepare contest batch operation"); _error = SiteResources.StaffSaveFailed; }
+        finally { _busy = false; }
+    }
+    private async Task RunAsync()
+    {
+        if (_busy || !_prepared || _selected.Count == 0) return;
+        _busy = true;
+        int saved = 0, skipped = 0, failed = 0;
+        try
+        {
+            foreach (var item in _items.Where(i => _selected.Contains(i.Id)))
+            {
+                _status = string.Format(SiteResources.MaterialProgress, _results.Count + 1, _selected.Count);
+                await InvokeAsync(StateHasChanged);
+                try
+                {
+                    var result = await Service.RunAsync((await AuthenticationState).User, Operation, item.Id, _lifetime.Token);
+                    if (result.Skipped) skipped++; else saved++;
+                    _results.Add((item, result.Skipped ? $"{SiteResources.ContestBatchSkipped}: {result.Message}" : result.Message, false));
+                }
+                catch (UnauthorizedAccessException) { _error = SiteResources.StaffAccessDenied; break; }
+                catch (Exception exception) when (exception is OperationValidationException or InvalidDataException or EntityNotFoundException)
+                { _results.Add((item, exception.Message, true)); failed++; }
+                catch (Exception exception) when (exception is DbException or IOException or InvalidOperationException)
+                { Logger.LogError(exception, "Contest batch operation failed for {ContestId}", item.Id); _results.Add((item, SiteResources.StaffSaveFailed, true)); failed++; }
+            }
+            _status = string.Format(SiteResources.ContestBatchComplete, saved, skipped, failed);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        finally { _busy = _prepared = false; }
+    }
+    public void Dispose() { _lifetime.Cancel(); _lifetime.Dispose(); }
+}

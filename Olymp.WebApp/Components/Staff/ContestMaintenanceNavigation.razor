@@ -1,0 +1,13 @@
+<nav class="mb-3" aria-label="@SiteResources.ContestMaintenance" data-enhance-nav="false">
+    <ul class="nav nav-underline flex-wrap">
+        <li class="nav-item"><a class="nav-link @(Active == "import" ? "active" : null)" href="admin/contests/maintenance/import" @onclick='() => Navigate.InvokeAsync("admin/contests/maintenance/import")' @onclick:preventDefault="@Navigate.HasDelegate">@SiteResources.MaterialImportTitle</a></li>
+        <li class="nav-item"><a class="nav-link @(Active == "pdf" ? "active" : null)" href="admin/contests/maintenance/pdf" @onclick='() => Navigate.InvokeAsync("admin/contests/maintenance/pdf")' @onclick:preventDefault="@Navigate.HasDelegate">@SiteResources.ContestBatchPdf</a></li>
+        <li class="nav-item"><a class="nav-link @(Active == "zip" ? "active" : null)" href="admin/contests/maintenance/zip" @onclick='() => Navigate.InvokeAsync("admin/contests/maintenance/zip")' @onclick:preventDefault="@Navigate.HasDelegate">@SiteResources.ContestBatchDelete</a></li>
+        <li class="nav-item"><a class="nav-link @(Active == "tests" ? "active" : null)" href="admin/contests/maintenance/tests" @onclick='() => Navigate.InvokeAsync("admin/contests/maintenance/tests")' @onclick:preventDefault="@Navigate.HasDelegate">@SiteResources.TestFormatTitle</a></li>
+    </ul>
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public string Active { get; set; } = "";
+    [Parameter] public EventCallback<string> Navigate { get; set; }
+}

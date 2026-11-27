@@ -194,8 +194,8 @@ public sealed class ContestImportRow
         if (!SuppliesTests) return;
         Tests = [.. Source.Tests.Zip(Tests, (source, test) => test with
         {
-            Input = NormalizeLineEndings(source.Input, endings),
-            Output = NormalizeLineEndings(source.Output, endings)
+            Input = TestNormalization.Apply(source.Input, Source.Manifest.TestNormalization ?? new(), endings),
+            Output = TestNormalization.Apply(source.Output, Source.Manifest.TestNormalization ?? new(), endings)
         })];
         NormalizationVersion++;
         RunDataKey = null;
@@ -207,29 +207,7 @@ public sealed class ContestImportRow
         Runs.Clear();
     }
 
-    private static byte[] NormalizeLineEndings(byte[] source, ImportLineEndings endings)
-    {
-        bool crlf = endings == ImportLineEndings.Crlf;
-        int length = source.Length;
-        for (int i = 0; i < source.Length; i++)
-        {
-            if (source[i] == '\r' && i + 1 < source.Length && source[i + 1] == '\n') { if (!crlf) length--; i++; }
-            else if (crlf && source[i] is (byte)'\r' or (byte)'\n') length++;
-        }
-        var result = new byte[length];
-        int offset = 0;
-        for (int i = 0; i < source.Length; i++)
-        {
-            if (source[i] is (byte)'\r' or (byte)'\n')
-            {
-                if (crlf) result[offset++] = (byte)'\r';
-                result[offset++] = (byte)'\n';
-                if (source[i] == '\r' && i + 1 < source.Length && source[i + 1] == '\n') i++;
-            }
-            else result[offset++] = source[i];
-        }
-        return result;
-    }
+    private static byte[] NormalizeLineEndings(byte[] source, ImportLineEndings endings) => TestNormalization.Apply(source, new(), endings);
 
     private static bool SameTest(Test old, ImportTest test) => old.Input.AsSpan().SequenceEqual(test.Input)
         && old.Output.AsSpan().SequenceEqual(test.Output) && old.IsActive == test.IsActive && old.IsOpen == test.IsOpen

@@ -1,0 +1,23 @@
+@page "/admin/contests/maintenance/{View}"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Olymp.WebApp.Services.Contests
+
+<StaffPageTitle Title="@SiteResources.ContestMaintenance" />
+<h1>@SiteResources.ContestMaintenance</h1>
+<ContestMaintenanceNavigation Active="@View" />
+@if (View == "tests")
+{
+    <TestFormatCheck />
+}
+else if (View is "pdf" or "zip")
+{
+    <ContestBatchActions @key="View" Operation="@(View == "zip" ? ContestBatchOperation.RemoveTestZip : ContestBatchOperation.RebuildPdf)" />
+}
+else
+{
+    <p>@SiteResources.PageNotFoundMessage</p>
+}
+
+@code {
+    [Parameter] public string View { get; set; } = "";
+}

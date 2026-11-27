@@ -18,7 +18,12 @@ public class MaterialArchiveTests
     [InlineData("memoryLimit", "null")]
     [InlineData("timeLimit", "1.5")]
     [InlineData("memoryLimit", "\"128\"")]
-    public async Task InvalidLimitsOnlyRejectTheirContest(string field, string value)
+    [InlineData("checkerId", "0")]
+    [InlineData("checkerId", "-1")]
+    [InlineData("checkerId", "null")]
+    [InlineData("checkerId", "1.5")]
+    [InlineData("checkerId", "\"1\"")]
+    public async Task InvalidNumericFieldsOnlyRejectTheirContest(string field, string value)
     {
         using var stream = new MemoryStream(Zip(
             ("bad/contest.json", "{\"id\":1}"u8.ToArray()),

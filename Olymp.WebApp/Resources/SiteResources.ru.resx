@@ -916,7 +916,7 @@
   <data name="ImportValidatorRejected" xml:space="preserve"><value>Входные данные не прошли проверку на активных тестах.</value></data>
   <data name="ImportLimits" xml:space="preserve"><value>Лимиты времени для запуска и сохранения</value></data>
   <data name="ImportLineEndings" xml:space="preserve"><value>Окончания строк в тестах</value></data>
-  <data name="ImportTestLineEndings" xml:space="preserve"><value>Входные и выходные файлы тестов приводятся к выбранным окончаниям строк перед проверкой и сохранением.</value></data>
+  <data name="ImportTestLineEndings" xml:space="preserve"><value>Загружаемые входные и выходные файлы нормализуются перед проверкой и сохранением. Настройки testNormalization задачи имеют приоритет над выбранными окончаниями строк.</value></data>
   <data name="ImportUnchanged" xml:space="preserve"><value>Без изменений</value></data>
   <data name="ImportSolutions" xml:space="preserve"><value>Решения жюри</value></data>
   <data name="ImportNoSolutions" xml:space="preserve"><value>В каталоге solutions/ нет файлов решений, сохранённых эталонных решений тоже нет.</value></data>
@@ -1030,7 +1030,7 @@
     <value>Импорт материалов олимпиад</value>
   </data>
   <data name="MaterialImportHelp" xml:space="preserve">
-    <value>Обновление материалов существующих соревнований по ID с предпросмотром изменений. Из файлов тестов обновляются только открытые после импорта; PDF и ZIP пересобираются отдельно.</value>
+    <value>Обновление материалов существующих соревнований по ID с предпросмотром изменений. Из файлов тестов обновляются только открытые. Явные настройки testNormalization применяются ко всем тестам задачи, включая сохранённые.</value>
   </data>
   <data name="MaterialArchiveStructure" xml:space="preserve">
     <value>Каждая олимпиада должна находиться в отдельной папке с contest.json.</value>
@@ -1202,4 +1202,26 @@
   <data name="ImportOpenCountHelp" xml:space="preserve"><value>Открыты первые N тестов по порядку номеров. У активных задач минимум один тест должен быть открытым.</value></data>
   <data name="MaterialOpenTestsInvalid" xml:space="preserve"><value>openTests должен содержать неповторяющиеся положительные номера существующих тестов задачи.</value></data>
   <data name="MaterialTestMissing" xml:space="preserve"><value>В архиве указан неизвестный номер теста.</value></data>
+  <data name="ContestBatchPdf" xml:space="preserve"><value>Пересобрать PDF условий</value></data>
+  <data name="ContestBatchDelete" xml:space="preserve"><value>Удалить ZIP тестов</value></data>
+  <data name="ContestBatchConfirm" xml:space="preserve"><value>{0}. Соревнований: {1}. Существующие файлы будут заменены или удалены. Продолжить?</value></data>
+  <data name="ContestBatchResult" xml:space="preserve"><value>Результат</value></data>
+  <data name="ContestBatchSkipped" xml:space="preserve"><value>Пропущено</value></data>
+  <data name="ContestBatchNoZip" xml:space="preserve"><value>Нет сохранённого ZIP тестов.</value></data>
+  <data name="ContestBatchComplete" xml:space="preserve"><value>Выполнено: {0}; пропущено: {1}; ошибок: {2}.</value></data>
+  <data name="ContestMaintenance" xml:space="preserve"><value>Обслуживание соревнований</value></data>
+  <data name="ContestBatchPdfHelp" xml:space="preserve"><value>Обновление PDF для нескрытых соревнований хотя бы с одним непустым активным условием, включая архивные соревнования.</value></data>
+  <data name="ContestBatchZipHelp" xml:space="preserve"><value>Удаление сохранённых ZIP с тестами выбранных соревнований, включая скрытые и архивные.</value></data>
+  <data name="TestFormatTitle" xml:space="preserve"><value>Проверить формат тестов</value></data>
+  <data name="TestFormatHelp" xml:space="preserve"><value>Проверка всех соревнований и тестов, включая скрытые соревнования и неактивные тесты. Сравнение с нормализацией в CRLF со всеми включёнными опциями очистки. Данные не изменяются; найденные особенности могут быть значимой частью теста.</value></data>
+  <data name="TestFormatSummary" xml:space="preserve"><value>Проверено файлов: {0}; изменилось бы: {1}; файлов с необычными байтами: {2}.</value></data>
+  <data name="TestFormatChanged" xml:space="preserve"><value>Изменилось бы файлов: {0}</value></data>
+  <data name="TestFormatNumbers" xml:space="preserve"><value>Файлов: {0}; тесты: {1}.</value></data>
+  <data name="TestFormatLineEndings" xml:space="preserve"><value>Окончания строк отличаются от CRLF</value></data>
+  <data name="TestFormatFinalNewline" xml:space="preserve"><value>Нет завершающего перевода строки</value></data>
+  <data name="TestFormatFinalEmptyLines" xml:space="preserve"><value>Дополнительные пустые строки в конце</value></data>
+  <data name="TestFormatTrailingSpaces" xml:space="preserve"><value>Пробелы в конце строк</value></data>
+  <data name="TestFormatMultipleSpaces" xml:space="preserve"><value>Несколько пробелов подряд</value></data>
+  <data name="TestFormatTabs" xml:space="preserve"><value>Табуляции</value></data>
+  <data name="TestFormatUnusualBytes" xml:space="preserve"><value>Байты вне видимого ASCII, пробела, CR и LF</value></data>
 </root>

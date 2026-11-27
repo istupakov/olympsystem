@@ -21,6 +21,7 @@ public sealed class ProblemManifest
     public int[]? InactiveTests { get; set; }
     public Dictionary<int, string>? TestComments { get; set; }
     public int[]? OpenTests { get; set; }
+    public TestNormalizationOptions? TestNormalization { get; set; }
 }
 
 public sealed record ImportedTest(int Number, byte[] Input, byte[] Output);
@@ -63,6 +64,7 @@ public static class ProblemArchive
                 var manifest = JsonSerializer.Deserialize<ProblemManifest>(await ImportArchive.ReadEntryAsync(files[$"{folder}/problem.json"], token), JsonOptions)
                     ?? throw new InvalidDataException(SiteResources.ImportJsonObject);
                 var tests = await archive.ReadTestsAsync(folder, 999, token);
+                manifest.TestNormalization?.Validate();
                 var solutions = new List<ImportedSolution>();
                 string solutionPrefix = folder + "/solutions/";
                 foreach (var (path, entry) in files.Where(f => f.Key.StartsWith(solutionPrefix, StringComparison.OrdinalIgnoreCase)))

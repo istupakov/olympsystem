@@ -1,0 +1,106 @@
+@implements IDisposable
+@using System.Data.Common
+@using Olymp.WebApp.Services.Contests
+@inject TestFormatService Service
+@inject ILogger<TestFormatCheck> Logger
+
+<NavigationLock ConfirmExternalNavigation="@_busy" OnBeforeInternalNavigation="BeforeNavigation" />
+<h2>@SiteResources.TestFormatTitle</h2>
+<p>@SiteResources.TestFormatHelp</p>
+<button class="btn btn-primary mb-3" disabled="@_busy" @onclick="CheckAsync">@SiteResources.TestFormatTitle</button>
+<StaffFormFeedback Error="@_error" />
+@if (_status is not null) { <p role="status">@_status</p> }
+@if (_complete) { <p>@string.Format(SiteResources.TestFormatSummary, _files, _changed, _reports.Sum(r => r.Report.Groups.Sum(g => g.Issue == TestFormatIssue.UnusualBytes ? g.Numbers.Count : 0)))</p> }
+@foreach (var (contest, report) in _reports)
+{
+    <details class="card mb-3">
+        <summary class="card-header">@contest.Id · @contest.Name · @string.Format(SiteResources.TestFormatChanged, report.ChangedFiles)</summary>
+        <div class="card-body">
+            @foreach (var problem in report.Groups.GroupBy(g => (g.ProblemId, g.Problem)))
+            {
+                <h3 class="h5"><a href="@($"jury/contests/{contest.Id}/problems?problemId={problem.Key.ProblemId}")">@problem.Key.Problem</a></h3>
+                <ul>
+                    @foreach (var group in problem)
+                    {
+                        <li>
+                            @(group.Output ? SiteResources.StaffTestOutput : SiteResources.StaffTestInput): @Label(group.Issue)
+                            – @string.Format(SiteResources.TestFormatNumbers, group.Numbers.Count, Numbers(group.Numbers))
+                            @if (group.Bytes.Count != 0)
+                            {
+                                <div><code class="text-break">@string.Join(", ", group.Bytes.OrderBy(b => b.Key).Select(b => $"0x{b.Key:X2} × {b.Value}"))</code></div>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    </details>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly List<(ContestBatchItem Contest, TestFormatReport Report)> _reports = [];
+    private bool _busy, _complete;
+    private int _files, _changed;
+    private string? _error, _status;
+    private void BeforeNavigation(LocationChangingContext context)
+    {
+        if (_busy) context.PreventNavigation();
+    }
+    private async Task CheckAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _complete = false;
+        _error = _status = null;
+        _reports.Clear();
+        _files = _changed = 0;
+        try
+        {
+            var actor = (await AuthenticationState).User;
+            var contests = await Service.ContestsAsync(actor, _lifetime.Token);
+            foreach (var (index, contest) in contests.Index())
+            {
+                _status = string.Format(SiteResources.MaterialProgress, index + 1, contests.Count);
+                await InvokeAsync(StateHasChanged);
+                var report = await Service.CheckAsync(actor, contest.Id, _lifetime.Token);
+                _files += report.Files;
+                _changed += report.ChangedFiles;
+                if (report.Groups.Count != 0) _reports.Add((contest, report));
+            }
+            _status = null;
+            _complete = true;
+        }
+        catch (UnauthorizedAccessException) { _error = SiteResources.StaffAccessDenied; }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is DbException or InvalidOperationException or IOException)
+        { Logger.LogError(exception, "Test format check failed"); _error = SiteResources.StaffSaveFailed; }
+        finally { _busy = false; }
+    }
+    private static string Label(TestFormatIssue issue) => issue switch
+    {
+        TestFormatIssue.LineEndings => SiteResources.TestFormatLineEndings,
+        TestFormatIssue.FinalNewline => SiteResources.TestFormatFinalNewline,
+        TestFormatIssue.FinalEmptyLines => SiteResources.TestFormatFinalEmptyLines,
+        TestFormatIssue.TrailingSpaces => SiteResources.TestFormatTrailingSpaces,
+        TestFormatIssue.MultipleSpaces => SiteResources.TestFormatMultipleSpaces,
+        TestFormatIssue.Tabs => SiteResources.TestFormatTabs,
+        TestFormatIssue.UnusualBytes => SiteResources.TestFormatUnusualBytes,
+        _ => throw new ArgumentOutOfRangeException(nameof(issue))
+    };
+    private static string Numbers(IReadOnlyList<int> numbers)
+    {
+        var ranges = new List<string>();
+        int first = numbers[0], last = first;
+        foreach (int number in numbers.Skip(1))
+        {
+            if (number == last + 1) { last = number; continue; }
+            ranges.Add(first == last ? first.ToString() : $"{first}–{last}");
+            first = last = number;
+        }
+        ranges.Add(first == last ? first.ToString() : $"{first}–{last}");
+        return string.Join(", ", ranges);
+    }
+    public void Dispose() { _lifetime.Cancel(); _lifetime.Dispose(); }
+}

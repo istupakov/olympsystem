@@ -1,4 +1,5 @@
-@page "/admin/contests/import"
+@page "/admin/contests/maintenance"
+@page "/admin/contests/maintenance/import"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @implements IDisposable
 @using System.Data.Common
@@ -8,12 +9,11 @@
 @inject Microsoft.Extensions.Options.IOptions<ContestImportOptions> Options
 @inject ILogger<MaterialImport> Logger
 
-<NavigationLock ConfirmExternalNavigation="@HasPending" />
+<NavigationLock ConfirmExternalNavigation="@HasPending" OnBeforeInternalNavigation="BeforeNavigation" />
 <StaffPageTitle Title="@SiteResources.MaterialImportTitle" />
-<div class="mb-3">
-    <button type="button" class="btn btn-link p-0" disabled="@_busy" @onclick="Back">@SiteResources.StaffBackToList</button>
-</div>
-<h1>@SiteResources.MaterialImportTitle</h1>
+<h1>@SiteResources.ContestMaintenance</h1>
+<ContestMaintenanceNavigation Active="import" Navigate="Navigate" />
+<h2>@SiteResources.MaterialImportTitle</h2>
 <p>@SiteResources.MaterialImportHelp</p>
 <StaffFormFeedback Error="@_error" />
 @if (_busy) { <p role="status">@SiteResources.StaffLoading</p> }
@@ -26,7 +26,7 @@
         <button class="btn btn-outline-secondary ms-2" @onclick="() => _leaving = false">@SiteResources.StaffCancel</button>
     </div>
 }
-<fieldset disabled="@(_busy || _confirm || _leaving)">
+<fieldset disabled="@ControlsDisabled">
     <div class="mb-3">
         <label for="material-zip" class="form-label">ZIP</label>
         <InputFile id="material-zip" class="form-control" accept=".zip" OnChange="SelectFile" />
@@ -43,7 +43,7 @@
                 @if (row.CanSave)
                 {
                     <input type="checkbox" class="form-check-input mt-0" aria-label="@SiteResources.MaterialSelect" checked="@_selected.Contains(row)"
-                           disabled="@(_busy || _confirm)" @onchange="e => SelectRow(row, e.Value is true)" />
+                           disabled="@ControlsDisabled" @onchange="e => SelectRow(row, e.Value is true)" />
                 }
                 <h2 class="h5 mb-0">@row.Name · ID @row.ContestId</h2>
                 @if (row.Saved) { <span class="badge text-bg-success">@SiteResources.StaffSaved</span> }
@@ -80,13 +80,13 @@
     {
         <div class="alert alert-warning" role="alert">
             <p>@string.Format(SiteResources.MaterialConfirm, SelectedRows.Length)</p>
-            <button class="btn btn-warning" disabled="@_busy" @onclick="SaveAsync">@SiteResources.StaffConfirm</button>
-            <button class="btn btn-outline-secondary ms-2" disabled="@_busy" @onclick="() => _confirm = false">@SiteResources.StaffCancel</button>
+            <button class="btn btn-warning" disabled="@(_busy || _leaving)" @onclick="SaveAsync">@SiteResources.StaffConfirm</button>
+            <button class="btn btn-outline-secondary ms-2" disabled="@(_busy || _leaving)" @onclick="() => _confirm = false">@SiteResources.StaffCancel</button>
         </div>
     }
     else
     {
-        <button class="btn btn-primary" disabled="@(_busy || SelectedRows.Length == 0)" @onclick="() => _confirm = true">@SiteResources.MaterialApply</button>
+        <button class="btn btn-primary" disabled="@(ControlsDisabled || SelectedRows.Length == 0)" @onclick="ConfirmImport">@SiteResources.MaterialApply</button>
     }
 }
 
@@ -101,11 +101,17 @@
     private string? _error, _status;
     private MaterialImportRow[] SelectedRows => _rows?.Where(r => r.CanSave && _selected.Contains(r)).ToArray() ?? [];
     private bool HasPending => _busy || _rows?.Any(r => r.CanSave) == true;
-    private void SelectFile(InputFileChangeEventArgs args) { _file = args.File; ResetPreview(); }
+    private bool ControlsDisabled => _busy || _confirm || _leaving;
+    private void SelectFile(InputFileChangeEventArgs args)
+    {
+        if (ControlsDisabled) return;
+        _file = args.File;
+        ResetPreview();
+    }
     private void ResetPreview() { _rows = null; _selected.Clear(); _error = _status = null; _confirm = false; }
     private void SelectRow(MaterialImportRow row, bool selected)
     {
-        if (_busy || _confirm) return;
+        if (ControlsDisabled) return;
         if (selected) _selected.Add(row); else _selected.Remove(row);
     }
     private static string? ShortText(string? text) => text is { Length: > 4000 } ? text[..4000] : text;
@@ -115,7 +121,7 @@
 
     private async Task PreviewAsync()
     {
-        if (_busy || _file is null) return;
+        if (ControlsDisabled || _file is null) return;
         ResetPreview();
         _busy = true;
         try
@@ -133,9 +139,14 @@
         finally { _busy = false; }
     }
 
+    private void ConfirmImport()
+    {
+        if (!ControlsDisabled && SelectedRows.Length != 0) _confirm = true;
+    }
+
     private async Task SaveAsync()
     {
-        if (_busy || !_confirm) return;
+        if (_busy || _leaving || !_confirm) return;
         var selected = SelectedRows;
         _busy = true;
         int saved = 0, failed = 0;
@@ -157,17 +168,27 @@
         finally { _busy = _confirm = false; }
     }
 
-    private void Back()
+    private string _destination = "admin/contests/maintenance";
+    private void Navigate(string destination)
     {
         if (_busy) return;
-        if (HasPending) _leaving = true;
-        else Navigation.NavigateTo("admin/backups");
+        if (!HasPending) { Navigation.NavigateTo(destination); return; }
+        _confirm = false;
+        _destination = destination;
+        _leaving = true;
+    }
+    private void BeforeNavigation(LocationChangingContext context)
+    {
+        if (!HasPending) return;
+        context.PreventNavigation();
+        Navigate(context.TargetLocation);
     }
     private void Leave()
     {
+        if (_busy || !_leaving) return;
         ResetPreview();
         _leaving = false;
-        Navigation.NavigateTo("admin/backups");
+        Navigation.NavigateTo(_destination);
     }
     public void Dispose() { _lifetime.Cancel(); _lifetime.Dispose(); }
 }

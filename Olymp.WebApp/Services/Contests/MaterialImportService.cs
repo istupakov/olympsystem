@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
+using Olymp.Checker;
 using Olymp.Domain;
 using Olymp.Domain.Models;
 using Olymp.Statements;
@@ -34,7 +35,7 @@ public sealed class MaterialImportRow
 }
 
 public sealed class MaterialImportService(IDbContextFactory<OlympContext> factory, IAuthorizationService authorization,
-    IOptions<ContestImportOptions> options)
+    IOptions<ContestImportOptions> options, IEnumerable<ISimpleChecker> supportedCheckers)
 {
     public async Task<IReadOnlyList<MaterialImportRow>> PreviewAsync(ClaimsPrincipal actor, Stream archive,
         CancellationToken token = default)
@@ -56,7 +57,8 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
                     ?? throw new OperationValidationException(SiteResources.ImportUnknownId);
                 row.Name = contest.Name;
                 row.Snapshot = Snapshot(contest, source);
-                var changes = PrepareChanges(contest, source);
+                var checkers = await LoadCheckersAsync(db, source, token);
+                var changes = PrepareChanges(contest, source, checkers);
                 await transaction.CommitAsync(token);
                 row.Changes = changes;
             }
@@ -78,6 +80,7 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
         if (contest is null || Snapshot(contest, preview.Source) != preview.Snapshot)
             throw new OperationValidationException(SiteResources.ImportStale);
         var previousTables = new[] { contest.FinalTable, contest.OfficialTable }.OfType<Blob>().ToArray();
+        _ = await LoadCheckersAsync(db, preview.Source, token);
         Apply(contest, preview.Source);
         await AuthorizeAsync(actor);
         await db.SaveChangesAsync(token);
@@ -100,7 +103,7 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
     private static async Task<Contest?> LoadAsync(OlympContext db, ContestMaterials source, bool tracking, CancellationToken token)
     {
         var query = db.Contests.Where(c => c.Id == source.ContestId).Include(c => c.FinalTable).Include(c => c.OfficialTable)
-            .Include(c => c.Problems).AsQueryable();
+            .Include(c => c.Problems).ThenInclude(p => p.Checker).AsQueryable();
         if (source.Participants.Count != 0) query = query.Include(c => c.Competitors).ThenInclude(p => p.Members);
         var contest = await (tracking ? query.AsTracking() : query.AsNoTracking()).AsSplitQuery().SingleOrDefaultAsync(token);
         if (contest is null) return null;
@@ -110,7 +113,7 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
             List<Test> initialTests = [];
             db.Entry(problem).Collection(p => p.Tests).CurrentValue = initialTests;
         }
-        int[] ids = [.. source.OpenTests.Keys.Union(source.Problems.Where(p => p.Value.Tests.Count != 0).Select(p => p.Key))];
+        int[] ids = [.. source.OpenTests.Keys.Union(source.Problems.Where(p => p.Value.Tests.Count != 0 || p.Value.TestNormalization is not null).Select(p => p.Key))];
         if (ids.Length == 0) return contest;
         var metadata = await db.Tests.AsNoTracking().Where(t => ids.Contains(t.ProblemId) && t.Problem.ContestId == contest.Id)
             .Select(t => new { t.Id, t.ProblemId, t.Number, t.IsActive, t.IsOpen }).ToArrayAsync(token);
@@ -134,12 +137,13 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
         }
         var payloadIds = new List<int>();
         foreach (var problem in problems.Values)
-            if (source.Problems.TryGetValue(problem.Id, out var update) && update.Tests.Count != 0)
+            if (source.Problems.TryGetValue(problem.Id, out var update) && (update.Tests.Count != 0 || update.TestNormalization is not null))
             {
                 var open = source.OpenTests.TryGetValue(problem.Id, out var selection)
                     ? OpenTestNumbers(problem, selection).ToHashSet() : [.. problem.Tests.Where(t => t.IsOpen).Select(t => t.Number)];
                 var supplied = update.Tests.Select(t => t.Number).ToHashSet();
-                payloadIds.AddRange(problem.Tests.Where(t => open.Contains(t.Number) && supplied.Contains(t.Number)).Select(t => t.Id));
+                payloadIds.AddRange(problem.Tests.Where(t => update.TestNormalization is not null
+                    || (open.Contains(t.Number) && supplied.Contains(t.Number))).Select(t => t.Id));
             }
         if (payloadIds.Count != 0)
             foreach (var payload in await db.Tests.AsNoTracking().Where(t => payloadIds.Contains(t.Id))
@@ -152,6 +156,17 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
             foreach (var test in tests.Values) db.Entry(test).State = EntityState.Unchanged;
         return contest;
     }
+    private async Task<Dictionary<int, Olymp.Domain.Models.Checker>> LoadCheckersAsync(OlympContext db, ContestMaterials source, CancellationToken token)
+    {
+        int[] ids = [.. source.Problems.Values.Where(p => p.CheckerId.HasValue).Select(p => p.CheckerId!.Value).Distinct()];
+        if (ids.Length == 0) return [];
+        var checkers = await db.Checkers.AsNoTracking().Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, token);
+        foreach (int id in ids)
+            if (!checkers.ContainsKey(id) || !supportedCheckers.Any(c => c.Id == id))
+                throw new OperationValidationException($"checkerId {id}: {SiteResources.ImportUnsupportedChecker}");
+        return checkers;
+    }
+
     private static string Snapshot(Contest contest, ContestMaterials source)
     {
         var data = JsonSerializer.SerializeToUtf8Bytes(new
@@ -174,14 +189,16 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
                 p.TimeLimit,
                 p.SlowTimeLimit,
                 p.MemoryLimit,
+                p.CheckerId,
                 p.IsActive,
-                Tests = source.OpenTests.ContainsKey(p.Id) || source.Problems.GetValueOrDefault(p.Id)?.Tests.Count > 0 ? p.Tests.OrderBy(t => t.Id).Select(t => new { t.Id, t.Number, t.Input, t.Output, t.IsOpen, t.IsActive }) : null
+                Tests = source.OpenTests.ContainsKey(p.Id) || (source.Problems.GetValueOrDefault(p.Id) is { } update && (update.Tests.Count > 0 || update.TestNormalization is not null))
+                    ? p.Tests.OrderBy(t => t.Id).Select(t => new { t.Id, t.Number, t.Input, t.Output, t.IsOpen, t.IsActive }) : null
             })
         });
         return Convert.ToHexString(SHA256.HashData(data));
     }
 
-    private static List<MaterialChange> PrepareChanges(Contest contest, ContestMaterials source)
+    private static List<MaterialChange> PrepareChanges(Contest contest, ContestMaterials source, Dictionary<int, Olymp.Domain.Models.Checker> checkers)
     {
         var changes = new List<MaterialChange>();
         if (source.Name is { } name && contest.Name != name)
@@ -231,14 +248,17 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
             AddLimit(SiteResources.TimeLimit, problem.TimeLimit, update.TimeLimit);
             AddLimit(SiteResources.ImportSlowTimeLimit, problem.SlowTimeLimit, update.SlowTimeLimit);
             AddLimit(SiteResources.MemoryLimit, problem.MemoryLimit, update.MemoryLimit);
+            if (update.CheckerId is int checkerId && checkerId != problem.CheckerId)
+                changes.Add(new($"{problem.NameWithNumber} · {SiteResources.StaffChecker}",
+                    $"{problem.Checker.Description} · ID {problem.CheckerId}", $"{checkers[checkerId].Description} · ID {checkerId}"));
             if (update.Tests.Any(t => problem.Tests.All(saved => saved.Number != t.Number)))
                 throw new OperationValidationException($"{problem.NameWithNumber}: {SiteResources.MaterialTestMissing}");
             var open = source.OpenTests.TryGetValue(id, out var selection)
                 ? OpenTestNumbers(problem, selection).ToHashSet() : [.. problem.Tests.Where(t => t.IsOpen).Select(t => t.Number)];
-            int[] changed = [.. update.Tests.Where(t => open.Contains(t.Number) && problem.Tests.Any(saved => saved.Number == t.Number
-                && (!saved.Input.AsSpan().SequenceEqual(t.Input) || !saved.Output.AsSpan().SequenceEqual(t.Output)))).Select(t => t.Number)];
+            int[] changed = [.. UpdatedTests(problem, update, open).Where(t => !t.Saved.Input.AsSpan().SequenceEqual(t.Input)
+                || !t.Saved.Output.AsSpan().SequenceEqual(t.Output)).Select(t => t.Saved.Number).Order()];
             if (changed.Length != 0)
-                changes.Add(new($"{problem.NameWithNumber} · {SiteResources.ImportChangedTests}: {string.Join(", ", changed)}", null, null, IsTestData: true));
+                changes.Add(new($"{problem.NameWithNumber} · {SiteResources.ImportChangedTests} ({changed.Length}): {string.Join(", ", changed)}", null, null, IsTestData: true));
             void AddLimit(string label, int before, int? after)
             {
                 if (after.HasValue && before != after.Value)
@@ -316,12 +336,12 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
             if (update.TimeLimit.HasValue) problem.TimeLimit = update.TimeLimit.Value;
             if (update.SlowTimeLimit.HasValue) problem.SlowTimeLimit = update.SlowTimeLimit.Value;
             if (update.MemoryLimit.HasValue) problem.MemoryLimit = update.MemoryLimit.Value;
-            foreach (var supplied in update.Tests)
+            if (update.CheckerId.HasValue) problem.CheckerId = update.CheckerId.Value;
+            var open = problem.Tests.Where(t => t.IsOpen).Select(t => t.Number).ToHashSet();
+            foreach (var (saved, input, output) in UpdatedTests(problem, update, open))
             {
-                var test = problem.Tests.Single(t => t.Number == supplied.Number);
-                if (!test.IsOpen) continue;
-                test.Input = supplied.Input;
-                test.Output = supplied.Output;
+                saved.Input = input;
+                saved.Output = output;
             }
         }
         if (source.Name is { } name) contest.Name = name;
@@ -358,6 +378,23 @@ public sealed class MaterialImportService(IDbContextFactory<OlympContext> factor
             if (item.IsApproved is bool approved) participant.IsApproved = approved;
             if (item.IsOutOfCompetition is bool unofficial) participant.IsOutOfCompetition = unofficial;
             if (item.IsDisqualified is bool disqualified) participant.IsDisqualified = disqualified;
+        }
+    }
+
+    private static IEnumerable<(Test Saved, byte[] Input, byte[] Output)> UpdatedTests(Problem problem, ProblemMaterials update, HashSet<int> open)
+    {
+        var supplied = update.Tests.ToDictionary(t => t.Number);
+        foreach (var saved in problem.Tests)
+        {
+            var replacement = open.Contains(saved.Number) ? supplied.GetValueOrDefault(saved.Number) : null;
+            if (replacement is null && update.TestNormalization is null) continue;
+            byte[] input = replacement?.Input ?? saved.Input, output = replacement?.Output ?? saved.Output;
+            if (update.TestNormalization is { } normalization)
+            {
+                input = TestNormalization.Apply(input, normalization);
+                output = TestNormalization.Apply(output, normalization);
+            }
+            yield return (saved, input, output);
         }
     }
 
