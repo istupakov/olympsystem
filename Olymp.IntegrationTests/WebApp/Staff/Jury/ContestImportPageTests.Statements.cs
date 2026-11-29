@@ -79,8 +79,9 @@ public partial class ContestImportPageTests
             }));
         Assert.Contains("2. Двоичная строка", html.QuerySelector("#problem-detail h2")!.TextContent);
         Assert.Contains("JSON title", html.Body!.TextContent);
-        Assert.Equal(StatementDocument.Parse(problem.Text).Html(), html.QuerySelector(".statement-markdown")!.InnerHtml);
-        Assert.Contains("7", html.QuerySelector(".problem-statement li")!.TextContent);
+        using var expected = new HtmlParser().ParseDocument(StatementDocument.Parse(problem.Text).Html(StatementSection.Description));
+        Assert.Equal(expected.Body!.InnerHtml, html.QuerySelector(".statement-markdown")!.InnerHtml);
+        Assert.Contains("7", html.QuerySelector(".problem-statement > table")!.TextContent);
         Assert.Single(html.QuerySelectorAll(".problem-examples tbody tr"));
         Assert.Contains("public\nexample", html.QuerySelector(".problem-examples")!.TextContent);
         Assert.DoesNotContain("secret", html.QuerySelector(".problem-statement")!.TextContent);

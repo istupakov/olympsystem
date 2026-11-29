@@ -85,7 +85,7 @@ public class StatementImageTests
         Assert.Empty(document.Diagnostics);
         Assert.Equal(Png, Assert.Single(document.Images).Data);
         Assert.Equal(source.Replace("image.png", "image01.png", StringComparison.Ordinal), document.MarkdownWithImageFiles());
-        Assert.Contains("src=\"" + PngUrl + "\"", document.Html());
+        Assert.Contains("src=\"" + PngUrl + "\"", document.Html(StatementSection.Input));
         Assert.Contains("\\statementimage{problem01/image01.png}", document.Latex(imagePrefix: "problem01/"));
     }
 
@@ -151,7 +151,7 @@ public class StatementImageTests
         Assert.Null(StatementImage.DataUrlFromFile("image.png", Png[..^1]));
         var document = StatementDocument.Parse(Source($"![A & \"quoted\"]({PngUrl} 'a\"b')"));
         Assert.True(document.IsValid);
-        Assert.Contains("alt=\"A &amp; &quot;quoted&quot;\" title=\"a&quot;b\"", document.Html());
+        Assert.Contains("alt=\"A &amp; &quot;quoted&quot;\" title=\"a&quot;b\"", document.Html(StatementSection.Input));
     }
 
     [Theory]

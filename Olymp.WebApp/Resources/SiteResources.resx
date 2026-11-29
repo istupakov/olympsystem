@@ -124,8 +124,16 @@
   <data name="DownloadStatements" xml:space="preserve"><value>Download contest statements (PDF)</value></data>
   <data name="StatementUnavailable" xml:space="preserve"><value>The statement has not been published yet.</value></data>
   <data name="Examples" xml:space="preserve"><value>Examples</value></data>
-  <data name="StandardInput" xml:space="preserve"><value>Standard input</value></data>
-  <data name="StandardOutput" xml:space="preserve"><value>Standard output</value></data>
+  <data name="Example" xml:space="preserve"><value>Example</value></data>
+  <data name="StatementTimeLimit" xml:space="preserve"><value>Time limit</value></data>
+  <data name="StatementMemoryLimit" xml:space="preserve"><value>Memory limit</value></data>
+  <data name="StatementInput" xml:space="preserve"><value>Input format</value></data>
+  <data name="StatementOutput" xml:space="preserve"><value>Output format</value></data>
+  <data name="StatementExplanation" xml:space="preserve"><value>Explanation of the example</value></data>
+  <data name="StatementExplanations" xml:space="preserve"><value>Explanations of the examples</value></data>
+  <data name="StatementNote" xml:space="preserve"><value>Note</value></data>
+  <data name="ExampleInput" xml:space="preserve"><value>test</value></data>
+  <data name="ExampleOutput" xml:space="preserve"><value>answer</value></data>
   <data name="CompilerRequired" xml:space="preserve"><value>Select a compiler.</value></data>
   <data name="SourceCodeRequired" xml:space="preserve"><value>Enter the source code.</value></data>
   <data name="SourceCodeLength" xml:space="preserve"><value>Source code must contain between 10 and 32768 characters.</value></data>

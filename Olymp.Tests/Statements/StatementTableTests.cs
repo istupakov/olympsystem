@@ -20,7 +20,7 @@ public class StatementTableTests
     {
         var document = StatementDocument.Parse(StatementImageTests.Source(Table));
         Assert.Empty(document.Diagnostics);
-        var table = XDocument.Parse("<root>" + document.Html() + "</root>").Descendants("table").Single();
+        var table = XDocument.Parse("<root>" + document.Html(StatementSection.Input) + "</root>").Descendants("table").Single();
         Assert.Contains("table-bordered", table.Attribute("class")!.Value);
         Assert.Contains("w-auto", table.Attribute("class")!.Value);
         Assert.Equal("table-responsive", table.Parent!.Attribute("class")!.Value);
@@ -58,7 +58,7 @@ public class StatementTableTests
         var nested = StatementDocument.Parse(StatementImageTests.Source("- Список\n\n  " + table.Replace("\n", "\n  ", StringComparison.Ordinal)));
         Assert.Empty(nested.Diagnostics);
         Assert.Contains("\\begin{tabular}{|l|l|}", nested.Latex());
-        Assert.Contains("<li><p>Список</p><div class=\"table-responsive\">", nested.Html());
+        Assert.Contains("<li><p class=\"mb-0\">Список</p><div class=\"table-responsive\">", nested.Html(StatementSection.Input));
     }
 
     [Theory]

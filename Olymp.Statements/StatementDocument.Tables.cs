@@ -54,7 +54,7 @@ public sealed partial class StatementDocument
         }
         else
         {
-            result.Append("<div class=\"table-responsive\"><table class=\"table table-sm table-bordered w-auto\">");
+            result.Append("<div class=\"table-responsive\"><table class=\"table table-sm table-bordered border-dark-subtle w-auto\">");
             foreach (bool header in new[] { true, false })
             {
                 result.Append(header ? "<thead>" : "<tbody>");

@@ -192,15 +192,17 @@ public class ContestProblemTests(WebAppFactory factory) : IClassFixture<WebAppFa
     }
 
     [Theory]
-    [InlineData("ru")]
-    [InlineData("en")]
-    public async Task MarkdownStatementsWorkForOldContestsAndOnlyExposeActiveOpenExamples(string culture)
+    [InlineData("ru", 1)]
+    [InlineData("en", 1)]
+    [InlineData("ru", 2)]
+    [InlineData("en", 2)]
+    public async Task MarkdownStatementsWorkForOldContestsAndOnlyExposeActiveOpenExamples(string culture, int exampleCount)
     {
         var contest = Contest("Source contest", 2024);
         var problem = AddProblem(contest, 1);
         problem.Name = "Name <em>as text</em>";
-        problem.Text = "# Old statement\n\n**Converted Markdown**\n\n## Формат входных данных\n\nInput.\n\n## Формат выходных данных\n\nOutput.";
-        AddTest(problem, 3, true, true, "  2\n3  \n");
+        problem.Text = "# Old statement\n\n**Converted Markdown**\n\n## Формат входных данных\n\nInput.\n\n## Формат выходных данных\n\nOutput.\n\n## Пояснения к примерам\n\nПояснение.\n\n## Примечание\n\nЗамечание.";
+        if (exampleCount == 2) AddTest(problem, 3, true, true, "  2\n3  \n");
         AddTest(problem, 1, true, true, "<script>input</script>\nПример");
         AddTest(problem, 2, false, true, "Private example");
         AddTest(problem, 4, true, false, "Inactive example");
@@ -210,12 +212,21 @@ public class ContestProblemTests(WebAppFactory factory) : IClassFixture<WebAppFa
         Assert.Equal("Converted Markdown", document.QuerySelector(".statement-markdown strong")!.TextContent);
         Assert.Null(document.QuerySelector(".statement-html"));
         Assert.Null(document.QuerySelector("#problem-detail h2 em"));
-        Assert.Equal([culture == "ru" ? "Стандартный ввод" : "Standard input", culture == "ru" ? "Стандартный вывод" : "Standard output"],
+        Assert.Equal([culture == "ru" ? "тест" : "test", culture == "ru" ? "ответ" : "answer"],
             document.QuerySelectorAll(".problem-examples th").Select(cell => cell.TextContent));
+        Assert.Contains(culture == "ru" ? "Ограничение по времени:" : "Time limit:", document.QuerySelector(".problem-statement")!.TextContent);
+        Assert.Contains(culture == "ru" ? "Ограничение по памяти:" : "Memory limit:", document.QuerySelector(".problem-statement")!.TextContent);
+        string[] headings = culture == "ru"
+            ? ["Формат входных данных", "Формат выходных данных", exampleCount == 1 ? "Пример" : "Примеры",
+                exampleCount == 1 ? "Пояснение к примеру" : "Пояснения к примерам", "Замечание"]
+            : ["Input format", "Output format", exampleCount == 1 ? "Example" : "Examples",
+                exampleCount == 1 ? "Explanation of the example" : "Explanations of the examples", "Note"];
+        Assert.Equal(headings, document.QuerySelectorAll(".problem-statement h3").Select(h => h.TextContent));
+        Assert.Contains("Пояснение.", document.QuerySelector(".problem-statement")!.TextContent);
         var rows = document.QuerySelectorAll(".problem-examples tbody tr");
-        Assert.Equal(2, rows.Length);
+        Assert.Equal(exampleCount, rows.Length);
         Assert.Equal("<script>input</script>\nПример", rows[0].QuerySelector("samp")!.TextContent);
-        Assert.Equal("  2\n3  \n", rows[1].QuerySelector("samp")!.TextContent);
+        if (exampleCount == 2) Assert.Equal("  2\n3  \n", rows[1].QuerySelector("samp")!.TextContent);
         Assert.Null(document.QuerySelector(".problem-examples script"));
         Assert.DoesNotContain("Private example", document.DocumentElement.OuterHtml);
         Assert.DoesNotContain("Inactive example", document.DocumentElement.OuterHtml);
