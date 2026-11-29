@@ -14,7 +14,7 @@ public class StatementQuoteTests
     [InlineData("He said: \"'yes'.\"", "He said: “‘yes’.”")]
     [InlineData("\"don't\" and \"can't\"", "“don't” and “can't”")]
     [InlineData("‘single’ “double” «русские»", "‘single’ “double” «русские»")]
-    [InlineData("word... -- next --- last <<text>>", "word… – next \u2014 last «text»")]
+    [InlineData("word... -- next --- last <<text>>", "word…\u00a0– next\u00a0\u2014 last «text»")]
     [InlineData("don't O'Brien a'1 1'a 1'2 д'Артаньян", "don't O'Brien a'1 1'a 1'2 д'Артаньян")]
     [InlineData("«А давайте составлять уравнения!» и “этого уже достаточно.”", "«А давайте составлять уравнения!» и “этого уже достаточно.”")]
     public async Task QuotesRenderConsistentlyWithoutChangingMarkdown(string content, string expected)
@@ -22,7 +22,7 @@ public class StatementQuoteTests
         string source = StatementImageTests.Source(content);
         var document = StatementDocument.Parse(source);
         Assert.Empty(document.Diagnostics);
-        Assert.Contains(expected, WebUtility.HtmlDecode(document.Html()));
+        Assert.Contains(expected, WebUtility.HtmlDecode(document.Html(StatementSection.Input)));
         Assert.Contains(StatementDocument.Escape(expected, true).Replace(" – ", "~– ", StringComparison.Ordinal).Replace(" \u2014 ", "~\u2014 ", StringComparison.Ordinal), document.Latex());
         Assert.Equal(source, document.Source);
         Assert.Equal(source, document.MarkdownWithImageFiles());
@@ -35,7 +35,7 @@ public class StatementQuoteTests
     {
         var document = StatementDocument.Parse(StatementImageTests.Source("\"**bold**\" and \"$x$\" here.\n\n'first\nlast'"));
         Assert.Empty(document.Diagnostics);
-        string html = WebUtility.HtmlDecode(document.Html());
+        string html = WebUtility.HtmlDecode(document.Html(StatementSection.Input));
         Assert.Contains("“<strong>bold</strong>”", html);
         Assert.Contains("“<span class=\"statement-math\">x</span>”", html);
         Assert.Contains("‘first\nlast’", html);
@@ -68,7 +68,7 @@ public class StatementQuoteTests
             Assert.NotNull(diagnostic.Column);
             Assert.Contains(source.Split('\n')[diagnostic.Line - 1][diagnostic.Column.Value - 1], "\"<>'");
         });
-        Assert.Throws<InvalidOperationException>(() => document.Html());
+        Assert.Throws<InvalidOperationException>(() => document.Html(StatementSection.Input));
         Assert.Throws<InvalidOperationException>(() => document.Latex());
     }
 
@@ -135,9 +135,9 @@ public class StatementQuoteTests
         const string math = "f'(x) + \\text{\"don't\" ... -- --- <<text>>}";
         var document = StatementDocument.Parse(StatementImageTests.Source("`\"code\" can't ... -- --- <<text>>`\n\n```\n\"code\" 'single' can't ... -- --- <<text>>\n```\n\n$" + math + "$"));
         Assert.Empty(document.Diagnostics);
-        string html = WebUtility.HtmlDecode(document.Html()), tex = document.Latex();
-        Assert.Contains("<code>\"code\" can't ... -- --- <<text>></code>", html);
-        Assert.Contains("<pre><code>\"code\" 'single' can't", html);
+        string html = WebUtility.HtmlDecode(document.Html(StatementSection.Input)), tex = document.Latex();
+        Assert.Contains("<code class=\"text-body fs-6\">\"code\" can't ... -- --- <<text>></code>", html);
+        Assert.Contains("<code>\"code\" 'single' can't", html);
         Assert.Contains(math, html);
         Assert.Contains("$" + math + "$", tex);
         Assert.Contains("can{'}t", tex);
@@ -153,7 +153,7 @@ public class StatementQuoteTests
         var document = StatementDocument.Parse(source);
         Assert.Empty(document.Diagnostics);
         Assert.Equal("“Title” and ‘B’ don't… «text»", document.Title);
-        Assert.Contains("“Column”", WebUtility.HtmlDecode(document.Html()));
+        Assert.Contains("“Column”", WebUtility.HtmlDecode(document.Html(StatementSection.Input)));
         Assert.Contains("‘Value’", document.Latex());
         Assert.Contains("don't", document.Latex());
         Assert.Contains("«\\textbf{bold}» here…~– next~\u2014 last", document.Latex());

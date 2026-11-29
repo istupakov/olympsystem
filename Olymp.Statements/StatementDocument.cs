@@ -16,6 +16,8 @@ public sealed record StatementDiagnostic(int Line, string Code, int? Column = nu
 
 public sealed class StatementSizeException() : Exception("Statement Markdown exceeds 10 MiB.");
 
+public enum StatementSection { Description, Input, Output, Explanation, Note }
+
 public sealed partial class StatementDocument
 {
     public const int MaxSourceBytes = 10 * 1024 * 1024;
@@ -27,6 +29,7 @@ public sealed partial class StatementDocument
         .UsePipeTables(new PipeTableOptions { UseGfmRules = true }).UseSmartyPants().UsePreciseSourceLocation().Build();
     private readonly MarkdownDocument _document;
     private readonly List<StatementDiagnostic> _diagnostics = [];
+    private readonly List<StatementSection> _sections = [StatementSection.Description];
     private HeadingBlock? _title;
     private HeadingBlock? _afterExamples;
 
@@ -47,6 +50,7 @@ public sealed partial class StatementDocument
     public string? Title { get; private set; }
     public IReadOnlyList<StatementDiagnostic> Diagnostics => _diagnostics;
     public bool IsValid => _diagnostics.Count == 0;
+    public IReadOnlyList<StatementSection> Sections => _sections;
     public static StatementDocument Parse(string source) => new(source);
 
     private void Error(MarkdownObject node, string code) => _diagnostics.Add(new(node.Line + 1, code));
@@ -75,6 +79,7 @@ public sealed partial class StatementDocument
                 if (heading.Level != 2 || (text != expected && !(section == 2 && text == ExplanationHeading))) Error(heading, "Section");
                 else
                 {
+                    _sections.Add(GetSection(text));
                     if (section == 2) _afterExamples = heading;
                     section = text == NoteHeading ? 4 : section + 1;
                 }
@@ -217,10 +222,29 @@ public sealed partial class StatementDocument
         }
     }
 
-    public string Html(bool notesOnly = false) => Render(false, notesOnly);
-    public string Latex(bool notesOnly = false, string imagePrefix = "", int exampleCount = 0) => Render(true, notesOnly, imagePrefix, exampleCount);
+    public string Html(StatementSection section)
+    {
+        if (!IsValid) throw new InvalidOperationException("Invalid statement.");
+        var result = new StringBuilder();
+        var current = StatementSection.Description;
+        foreach (var block in _document)
+        {
+            if (block == _title) continue;
+            if (block is HeadingBlock heading) current = GetSection(PlainText(heading.Inline)!);
+            else if (current == section) RenderBlock(result, block, false);
+        }
+        return result.ToString();
+    }
 
-    private string Render(bool latex, bool notesOnly, string imagePrefix = "", int exampleCount = 0)
+    private static StatementSection GetSection(string heading) => heading switch
+    {
+        InputHeading => StatementSection.Input,
+        OutputHeading => StatementSection.Output,
+        ExplanationHeading => StatementSection.Explanation,
+        _ => StatementSection.Note
+    };
+
+    public string Latex(bool notesOnly = false, string imagePrefix = "", int exampleCount = 0)
     {
         if (!IsValid) throw new InvalidOperationException("Invalid statement.");
         var result = new StringBuilder();
@@ -230,7 +254,7 @@ public sealed partial class StatementDocument
             if (block == _title) continue;
             if (block == _afterExamples) inNotes = true;
             if (notesOnly != inNotes) continue;
-            RenderBlock(result, block, latex, imagePrefix: imagePrefix, exampleCount: exampleCount);
+            RenderBlock(result, block, true, imagePrefix: imagePrefix, exampleCount: exampleCount);
         }
         return result.ToString();
     }
@@ -247,17 +271,18 @@ public sealed partial class StatementDocument
                 break;
             case HeadingBlock heading:
                 string text = PlainText(heading.Inline)!;
-                result.Append(latex ? text switch
+                result.Append(text switch
                 {
                     InputHeading => "\\InputFile\n",
                     OutputHeading => "\\OutputFile\n",
                     ExplanationHeading => exampleCount == 1 ? "\\Explanation\n" : "\\Explanations\n",
                     _ => "\\Note\n"
-                }
-                    : "<h3 class=\"h5\">" + Escape(text, false) + "</h3>");
+                });
                 break;
             case ParagraphBlock paragraph:
-                if (!latex) result.Append("<p>");
+                if (!latex) result.Append(paragraph.Parent is ListItemBlock
+                    ? paragraph == paragraph.Parent.FirstOrDefault() ? "<p class=\"mb-0\">" : "<p class=\"mt-2 mb-0\">"
+                    : "<p class=\"mb-2\">");
                 RenderInline(result, paragraph.Inline!, latex, imagePrefix);
                 result.Append(latex ? "\n\n" : "</p>");
                 break;
@@ -270,11 +295,12 @@ public sealed partial class StatementDocument
                         result.Append("\\mbox{").Append(EscapeCode(line.TrimEnd('\r'))).Append("}\\\\\n");
                     result.Append("\\end{flushleft}\n\n");
                 }
-                else result.Append("<pre><code>").Append(Escape(literal, false)).Append("</code></pre>");
+                else result.Append("<pre class=\"fs-6 mb-2\"><code>").Append(Escape(ExpandTabs(literal), false)).Append("</code></pre>");
                 break;
             case ListBlock list:
                 string tag = list.IsOrdered ? "ol" : "ul", environment = list.IsOrdered ? "shortnums" : "shortitems";
-                result.Append(latex ? $"\\begin{{{environment}}}\n" : list.IsOrdered ? $"<ol start=\"{list.OrderedStart}\">" : "<ul>");
+                result.Append(latex ? $"\\begin{{{environment}}}\n" : list.IsOrdered ? $"<ol start=\"{list.OrderedStart}\"" : "<ul");
+                if (!latex) result.Append(list.Parent is ListItemBlock ? " class=\"mb-0\">" : " class=\"mb-2\">");
                 if (latex && list.IsOrdered && int.TryParse(list.OrderedStart, out int start) && start != 1)
                     result.Append("\\setcounter{enum").Append('i', orderedDepth + 1).Append("}{").Append(start - 1).Append("}\n");
                 foreach (var child in list) RenderBlock(result, child, latex, orderedDepth + (list.IsOrdered ? 1 : 0), imagePrefix);
@@ -300,25 +326,26 @@ public sealed partial class StatementDocument
             {
                 case LiteralInline literal:
                     string text = literal.Content.ToString();
-                    if (latex) text = DashSpacePattern.Replace(text, "\u00a0");
+                    text = DashSpacePattern.Replace(text, "\u00a0");
                     result.Append(Escape(text, latex));
                     break;
                 case SmartyPant quote:
-                    if (latex && quote.Type is SmartyPantType.Dash2 or SmartyPantType.Dash3) TieTrailingSpace(result);
+                    if (quote.Type is SmartyPantType.Dash2 or SmartyPantType.Dash3) TieTrailingSpace(result, latex);
                     result.Append(Escape(SmartText(quote), latex));
                     break;
                 case CodeInline code:
                     bool single = StringInfo.ParseCombiningCharacters(code.Content).Length == 1;
-                    result.Append(latex ? single ? "`\\t{" : "<<\\t{" : single ? "‘<code>" : "«<code>")
+                    result.Append(latex ? single ? "`" : "<<" : single ? "‘" : "«")
+                        .Append(latex ? "\\t{" : "<code class=\"text-body fs-6\">")
                         .Append(latex ? EscapeCode(code.Content) : Escape(code.Content, false))
                         .Append(latex ? single ? "}'" : "}>>" : single ? "</code>’" : "</code>»");
                     break;
                 case MathInline math:
-                    if (latex && StartsWithSingleSymbol(math)) TieTrailingSpace(result);
+                    if (StartsWithSingleSymbol(math)) TieTrailingSpace(result, latex);
                     RenderMath(result, math.Content.ToString(), false, latex);
                     break;
                 case EmphasisInline emphasis:
-                    if (latex && StartsWithSingleSymbol(emphasis)) TieTrailingSpace(result);
+                    if (StartsWithSingleSymbol(emphasis)) TieTrailingSpace(result, latex);
                     string tag = emphasis.DelimiterCount == 2 ? "strong" : "em";
                     result.Append(latex ? emphasis.DelimiterCount == 2 ? "\\textbf{" : "\\emph{" : $"<{tag}>");
                     RenderInline(result, emphasis, latex, imagePrefix);
@@ -336,9 +363,9 @@ public sealed partial class StatementDocument
                     }
                     break;
                 case LineBreakInline line:
-                    bool tie = latex && !line.IsHard && (StartsWithSingleSymbol(line.NextSibling)
+                    bool tie = !line.IsHard && (StartsWithSingleSymbol(line.NextSibling)
                         || StartsWithDash(line.NextSibling));
-                    result.Append(line.IsHard ? latex ? "\\\\\n" : "<br>" : tie ? "~" : "\n");
+                    result.Append(line.IsHard ? latex ? "\\\\\n" : "<br>" : tie ? Escape("\u00a0", latex) : "\n");
                     break;
             }
     }
@@ -376,14 +403,14 @@ public sealed partial class StatementDocument
         _ => false
     };
 
-    private static void TieTrailingSpace(StringBuilder result)
+    private static void TieTrailingSpace(StringBuilder result, bool latex)
     {
         int start = result.Length;
         while (start > 0 && result[start - 1] is ' ' or '\t') start--;
         if (start < result.Length && start > 0 && !char.IsWhiteSpace(result[start - 1]))
         {
             result.Length = start;
-            result.Append('~');
+            result.Append(Escape("\u00a0", latex));
         }
     }
 
@@ -401,7 +428,7 @@ public sealed partial class StatementDocument
             .Append(WebUtility.HtmlEncode(normalized)).Append(display ? "</div>" : "</span>");
     }
 
-    private static string EscapeCode(string value)
+    private static string ExpandTabs(string value)
     {
         var expanded = new StringBuilder();
         int column = 0;
@@ -416,11 +443,16 @@ public sealed partial class StatementDocument
             else
             {
                 expanded.Append(character);
-                column++;
+                column = character == '\n' ? 0 : column + 1;
             }
         }
+        return expanded.ToString();
+    }
+
+    private static string EscapeCode(string value)
+    {
         var result = new StringBuilder();
-        var elements = StringInfo.GetTextElementEnumerator(expanded.ToString().Normalize(NormalizationForm.FormC));
+        var elements = StringInfo.GetTextElementEnumerator(ExpandTabs(value).Normalize(NormalizationForm.FormC));
         while (elements.MoveNext())
         {
             string element = elements.GetTextElement();

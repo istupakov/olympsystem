@@ -4,15 +4,17 @@
 @using Microsoft.JSInterop
 @inject IJSRuntime JavaScript
 
-<div class="problem-statement text-break" @ref="_element">
-    <ul class="list-unstyled text-body-secondary">
-        <li>@SiteResources.TimeLimit: @Problem.TimeLimit @SiteResources.Seconds</li>
-        <li>@SiteResources.MemoryLimit: @Problem.MemoryLimit @SiteResources.Megabytes</li>
-    </ul>
+<div class="problem-statement" @ref="_element">
+    <table class="mb-3">
+        <tbody>
+            <tr><td class="pe-4">@SiteResources.StatementTimeLimit:</td><td>@string.Format(SiteResources.DurationSeconds, Problem.TimeLimit)</td></tr>
+            <tr><td class="pe-4">@SiteResources.StatementMemoryLimit:</td><td>@Problem.MemoryLimit MiB</td></tr>
+        </tbody>
+    </table>
 
     @if (_document is { IsValid: true })
     {
-        <div class="statement-markdown overflow-x-auto">@((MarkupString)_html)</div>
+        @Sections(false)
     }
     else if (_document is not null)
     {
@@ -29,22 +31,22 @@
 
     @if (Examples.Count > 0)
     {
-        <section class="mt-4" aria-label="@SiteResources.Examples">
-            <h3 class="h5">@SiteResources.Examples</h3>
+        <section class="mt-3" aria-label="@ExamplesTitle">
+            <h3 class="h5 fw-bold mb-2">@ExamplesTitle</h3>
             <div class="table-responsive">
-                <table class="table table-sm table-bordered problem-examples">
+                <table class="table table-sm table-bordered border-dark-subtle problem-examples">
                     <thead>
                         <tr>
-                            <th scope="col" class="w-50">@SiteResources.StandardInput</th>
-                            <th scope="col" class="w-50">@SiteResources.StandardOutput</th>
+                            <th scope="col" class="w-50 text-center font-monospace">@SiteResources.ExampleInput</th>
+                            <th scope="col" class="w-50 text-center font-monospace">@SiteResources.ExampleOutput</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach (var example in Examples)
                         {
                             <tr>
-                                <td><pre class="mb-0"><samp>@Encoding.Default.GetString(example.Input)</samp></pre></td>
-                                <td><pre class="mb-0"><samp>@Encoding.Default.GetString(example.Output)</samp></pre></td>
+                                <td><pre class="fs-6 mb-0"><samp>@Encoding.Default.GetString(example.Input)</samp></pre></td>
+                                <td><pre class="fs-6 mb-0"><samp>@Encoding.Default.GetString(example.Output)</samp></pre></td>
                             </tr>
                         }
                     </tbody>
@@ -54,7 +56,7 @@
     }
     @if (_document is { IsValid: true })
     {
-        <div class="statement-markdown overflow-x-auto">@((MarkupString)_notes)</div>
+        @Sections(true)
     }
     <JuryMessageList Messages="Clarifications" Title="@SiteResources.ProblemClarifications" />
 </div>
@@ -77,9 +79,27 @@
 
     private StatementDocument? _document;
     private string? _source;
-    private string _html = "", _notes = "";
+    private (StatementSection Kind, string Html)[] _sections = [];
     private ElementReference _element;
     private bool _renderMath;
+    private string ExamplesTitle => Examples.Count == 1 ? SiteResources.Example : SiteResources.Examples;
+
+    private RenderFragment Sections(bool afterExamples) => @<text>
+        @foreach (var section in _sections.Where(s => (s.Kind is StatementSection.Explanation or StatementSection.Note) == afterExamples))
+        {
+            @if (section.Kind != StatementSection.Description)
+            {
+                <h3 class="h5 fw-bold mt-3 mb-2">@(section.Kind switch
+                {
+                    StatementSection.Input => SiteResources.StatementInput,
+                    StatementSection.Output => SiteResources.StatementOutput,
+                    StatementSection.Explanation => Examples.Count == 1 ? SiteResources.StatementExplanation : SiteResources.StatementExplanations,
+                    _ => SiteResources.StatementNote
+                })</h3>
+            }
+            <div class="statement-markdown overflow-x-auto">@((MarkupString)section.Html)</div>
+        }
+    </text>;
 
     protected override void OnParametersSet()
     {
@@ -88,10 +108,8 @@
         _source = Problem.Text;
         if (ReferenceEquals(_document, document)) return;
         _document = document;
-        _html = document is { IsValid: true } ? document.Html() : "";
-        _notes = document is { IsValid: true } ? document.Html(notesOnly: true) : "";
-        _renderMath = _html.Contains("class=\"statement-math\"", StringComparison.Ordinal)
-            || _notes.Contains("class=\"statement-math\"", StringComparison.Ordinal);
+        _sections = document is { IsValid: true } ? document.Sections.Select(kind => (kind, document.Html(kind))).ToArray() : [];
+        _renderMath = _sections.Any(s => s.Html.Contains("class=\"statement-math\"", StringComparison.Ordinal));
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

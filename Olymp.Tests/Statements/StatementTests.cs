@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Xml.Linq;
 
 using Olymp.Statements;
 
@@ -40,10 +41,10 @@ public class StatementTests
         var document = StatementDocument.Parse(Source);
         Assert.Empty(document.Diagnostics);
         Assert.Equal("Двоичная строка", document.Title);
-        string html = document.Html(), tex = document.Latex();
-        Assert.Contains("‘<code>0</code>’", html);
-        Assert.Contains("«<code>YES</code>»", html);
-        Assert.Contains("‘<code>", html);
+        string html = document.Html(StatementSection.Description), tex = document.Latex();
+        string text = XDocument.Parse("<root>" + html + "</root>").Root!.Value;
+        Assert.Contains("‘0’", text);
+        Assert.Contains("«YES»", text);
         Assert.Contains("`\\t{0}'", tex);
         Assert.Contains("<<\\t{YES}>>", tex);
         Assert.Contains("`\\t{\\#}'", tex);
@@ -67,7 +68,7 @@ public class StatementTests
         Assert.Contains("\\mbox{\\ \\ \\ \\ {-}{-}i;}\\\\\n\\mbox{}\\\\\n", tex);
         Assert.Contains("\\mbox{\\ \\ \\ \\ \\textbackslash{}end\\{flushleft\\}\\%}", tex);
         Assert.Contains("\\'{е}", tex);
-        Assert.Contains("\t--i;\n\n", document.Html());
+        Assert.Contains("    --i;\n\n", document.Html(StatementSection.Input));
     }
 
     [Theory]
@@ -111,7 +112,7 @@ public class StatementTests
         Assert.Contains("\\mbox{a\u00a0b}", tex);
         Assert.Contains("$a\u00a0+\u00a0b$", tex);
         Assert.Contains("\\[\na\u00a0+\u00a0b\n\\]", tex);
-        Assert.Contains(System.Net.WebUtility.HtmlEncode("с\u00a0") + "<span", document.Html());
+        Assert.Contains(System.Net.WebUtility.HtmlEncode("с\u00a0") + "<span", document.Html(StatementSection.Input));
     }
 
     [Theory]
@@ -131,12 +132,28 @@ public class StatementTests
     [InlineData("диапазон $1 -- 3$", "диапазон $1 -- 3$")]
     [InlineData("число $10$ и $x_i$", "число $10$ и $x_i$")]
     [InlineData("угол $\\alpha$", "угол $\\alpha$")]
-    public void LatexTiesDashesAndSingleLettersOrDigitsWithoutChangingHtmlOrMath(string markdown, string expected)
+    public void LatexTiesDashesAndSingleLettersOrDigitsWithoutChangingMath(string markdown, string expected)
     {
         var document = StatementDocument.Parse(Source.Replace("Строка $s$.", markdown, StringComparison.Ordinal));
         Assert.True(document.IsValid);
         Assert.Contains(expected, document.Latex());
-        Assert.DoesNotContain("&#160;", document.Html());
+    }
+
+    [Theory]
+    [InlineData("точка $E$ лежит", "точка\u00a0E лежит")]
+    [InlineData("точка **$E$**", "точка\u00a0E")]
+    [InlineData("точка\n$E$", "точка\u00a0E")]
+    [InlineData("$n$ -- число", "n\u00a0– число")]
+    [InlineData("текст – продолжение", "текст\u00a0– продолжение")]
+    [InlineData("текст\n-- продолжение", "текст\u00a0– продолжение")]
+    [InlineData("текст - продолжение", "текст - продолжение")]
+    [InlineData("число $10$ и $x_i$", "число 10 и x_i")]
+    public void HtmlUsesTheSameAutomaticTiesAsPdf(string markdown, string expected)
+    {
+        var document = StatementDocument.Parse("# Title\n\n" + markdown + "\n\n## Формат входных данных\n\n## Формат выходных данных");
+        Assert.Empty(document.Diagnostics);
+        var paragraph = XDocument.Parse("<root>" + document.Html(StatementSection.Description) + "</root>").Root!.Element("p");
+        Assert.Equal(expected, paragraph!.Value);
     }
 
     [Fact]
@@ -165,7 +182,7 @@ public class StatementTests
         var document = StatementDocument.Parse(Source.Replace("Строка $s$.", $"${expression}$", StringComparison.Ordinal));
         Assert.True(document.IsValid);
         Assert.Contains("$" + expression + "$", document.Latex());
-        Assert.Contains(System.Net.WebUtility.HtmlEncode(expression), document.Html());
+        Assert.Contains(System.Net.WebUtility.HtmlEncode(expression), document.Html(StatementSection.Input));
         Assert.DoesNotContain("\\allowbreak", document.Latex());
         Assert.Contains("\\[\n\\frac{a}{b} + \\sqrt{n} \\ge 0\n\\]", document.Latex());
     }

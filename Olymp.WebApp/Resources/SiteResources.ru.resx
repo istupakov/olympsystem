@@ -124,8 +124,16 @@
   <data name="DownloadStatements" xml:space="preserve"><value>Скачать условия соревнования (PDF)</value></data>
   <data name="StatementUnavailable" xml:space="preserve"><value>Условие пока не опубликовано.</value></data>
   <data name="Examples" xml:space="preserve"><value>Примеры</value></data>
-  <data name="StandardInput" xml:space="preserve"><value>Стандартный ввод</value></data>
-  <data name="StandardOutput" xml:space="preserve"><value>Стандартный вывод</value></data>
+  <data name="Example" xml:space="preserve"><value>Пример</value></data>
+  <data name="StatementTimeLimit" xml:space="preserve"><value>Ограничение по времени</value></data>
+  <data name="StatementMemoryLimit" xml:space="preserve"><value>Ограничение по памяти</value></data>
+  <data name="StatementInput" xml:space="preserve"><value>Формат входных данных</value></data>
+  <data name="StatementOutput" xml:space="preserve"><value>Формат выходных данных</value></data>
+  <data name="StatementExplanation" xml:space="preserve"><value>Пояснение к примеру</value></data>
+  <data name="StatementExplanations" xml:space="preserve"><value>Пояснения к примерам</value></data>
+  <data name="StatementNote" xml:space="preserve"><value>Замечание</value></data>
+  <data name="ExampleInput" xml:space="preserve"><value>тест</value></data>
+  <data name="ExampleOutput" xml:space="preserve"><value>ответ</value></data>
   <data name="CompilerRequired" xml:space="preserve"><value>Выберите компилятор.</value></data>
   <data name="SourceCodeRequired" xml:space="preserve"><value>Введите исходный код.</value></data>
   <data name="SourceCodeLength" xml:space="preserve"><value>Исходный код должен содержать от 10 до 32768 символов.</value></data>

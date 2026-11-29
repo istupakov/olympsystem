@@ -21,7 +21,7 @@ public class StatementCounterTests
         if (start == 1) Assert.DoesNotContain("\\setcounter{enum", tex);
         else Assert.Contains($"\\setcounter{{enumi}}{{{start - 1}}}", tex);
         Assert.Contains("\\begin{shortnums}\n\\item Новый список\n\\end{shortnums}\n\n", tex);
-        Assert.Contains($"<ol start=\"{start}\">", document.Html());
+        Assert.Contains($"<ol start=\"{start}\" ", document.Html(StatementSection.Input));
     }
 
     [Fact]
