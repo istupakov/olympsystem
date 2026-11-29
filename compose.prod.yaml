@@ -14,7 +14,8 @@ services:
       ReverseProxy__KnownProxies__0:
       MailService__UserName:
       MailService__Password:
-      ApiKeys__0:
+      RunnerApi__ApiKey:
+      TrialRunApi__ApiKey:
     volumes:
       - ./keys:/app/keys
       - ./tls:/app/tls:ro

@@ -103,6 +103,58 @@ public class TrialRunTests(WebAppFactory factory) : StaffComponentTests(factory)
     }
 
     [Theory]
+    [InlineData(false, false, "  custom stdin\r\n\r\n")]
+    [InlineData(false, true, "")]
+    [InlineData(true, false, "  custom stdin\r\n\r\n")]
+    [InlineData(true, true, "")]
+    public async Task CustomInputPreservesTaskContextAndRunsWithoutStoredTests(bool validator, bool problemEntry, string input)
+    {
+        var setup = await SetupAsync(cpp: validator);
+        int calls = setup.Runner.Requests.Count;
+        string query = problemEntry ? $"Problem={setup.Submission.ProblemId}" : $"Submission={setup.Submission.Id}";
+        using var html = await new HtmlParser().ParseDocumentAsync(await RenderAsync<TrialRun>($"/jury/trial-run?{query}", [], Staff(setup.Author.Id), async page =>
+        {
+            SetInput(page, "Validator", validator);
+            await ActAsync(page, "ChangeMode");
+            SetInput(page, "Source", "edited diagnostic source");
+            SetInput(page, "Seconds", 2.5);
+            SetInput(page, "Memory", 64);
+            SetInput(page, "Input", input);
+            SetInput(page, "Test", setup.First.Id);
+            await ActAsync(page, "ChangeTest");
+            SetInput(page, "Test", 0);
+            await ActAsync(page, "ChangeTest");
+            await ActAsync(page, "RunAsync");
+        }, services => { services.RemoveAll<ICheckerManager>(); services.AddSingleton<ICheckerManager>(setup.Manager); }));
+
+        Assert.NotNull(html.QuerySelector("#trial-test option[value='0']"));
+        Assert.NotNull(html.QuerySelector($"#trial-compiler option[value='{setup.Submission.CompilatorId}'][selected]"));
+        Assert.NotNull(html.QuerySelector($"#trial-runner option[value='{setup.Runner.Id}'][selected]"));
+        Assert.Equal("edited diagnostic source", html.QuerySelector("#trial-source")!.TextContent);
+        Assert.NotNull(html.QuerySelector("#trial-input"));
+        Assert.DoesNotContain(html.QuerySelectorAll("a"), a => a.GetAttribute("href") == $"jury/problems/{setup.Submission.ProblemId}/tests/0");
+        Assert.Contains(validator ? SiteResources.StaffValidationPassed : "Execution:", html.Body!.TextContent);
+        Assert.Equal("edited diagnostic source", Encoding.UTF8.GetString(setup.Runner.CompilationSource!));
+        var requests = setup.Runner.Requests.Skip(calls).ToArray();
+        Assert.Equal(2, requests.Length);
+        Assert.Equal(input, Encoding.UTF8.GetString(requests[1].Stdin.Span));
+        if (validator) Assert.Contains(requests[0].Files, file => file.Filename == "testlib.h");
+        else
+        {
+            Assert.Equal(TimeSpan.FromSeconds(2.5), requests[1].ResourceLimits.UserTime);
+            Assert.Equal(64UL * 1024 * 1024, requests[1].ResourceLimits.Memory);
+        }
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OlympContext>();
+        var stored = await db.Submissions.AsNoTracking().Include(s => s.CheckResults)
+            .SingleAsync(s => s.Id == setup.Submission.Id, TestContext.Current.CancellationToken);
+        Assert.Equal("original source", stored.Text);
+        Assert.Equal(2, stored.StatusCode);
+        Assert.Empty(stored.CheckResults);
+        Assert.Equal(1, await db.Submissions.CountAsync(s => s.ProblemId == stored.ProblemId, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
     [InlineData(0, 128)]
     [InlineData(-1, 128)]
     [InlineData(1, 3)]
@@ -210,13 +262,16 @@ public class TrialRunTests(WebAppFactory factory) : StaffComponentTests(factory)
         Assert.Null(html.QuerySelector("#trial-input"));
     }
 
-    [Fact]
-    public async Task TaskRunRejectsCompilerDisabledAfterPageLoad()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskRunRejectsCompilerDisabledAfterPageLoad(bool customInput)
     {
         var setup = await SetupAsync();
         int calls = setup.Runner.Requests.Count;
         var html = await RenderAsync<TrialRun>($"/jury/trial-run?Submission={setup.Submission.Id}", [], Staff(setup.Author.Id), async page =>
         {
+            if (customInput) SetInput(page, "Test", 0);
             await using var scope = _factory.Services.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<OlympContext>().Compilators.Where(item => item.Id == setup.Submission.CompilatorId)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.IsActive, false), TestContext.Current.CancellationToken);

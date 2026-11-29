@@ -453,6 +453,7 @@
   <data name="StaffNotAdded" xml:space="preserve"><value>Не добавлен</value></data>
   <data name="StaffCompilerAdded" xml:space="preserve"><value>Компилятор добавлен выключенным. При необходимости включите его отдельно.</value></data>
   <data name="StaffCompilerUnavailable" xml:space="preserve"><value>Компилятор недоступен или Runner не прошёл самопроверку.</value></data>
+  <data name="StaffValidatorRequiresCpp" xml:space="preserve"><value>Для запуска валидатора нужен компилятор C++.</value></data>
   <data name="StaffDisableCompilerConfirm" xml:space="preserve"><value>Выключить «{0}»? Его нельзя будет выбрать для новых решений, а решения с ним в очереди будут ждать повторного включения.</value></data>
   <data name="StaffRunCode" xml:space="preserve"><value>Пробный запуск</value></data>
   <data name="StaffInputData" xml:space="preserve"><value>Входные данные</value></data>
@@ -673,6 +674,7 @@
   <data name="StaffSubmissionOperations" xml:space="preserve"><value>Действия с решением</value></data>
   <data name="StaffProblemId" xml:space="preserve"><value>ID задачи</value></data>
   <data name="StaffAllActiveTests" xml:space="preserve"><value>Все активные тесты</value></data>
+  <data name="StaffCustomInput" xml:space="preserve"><value>Свой ввод</value></data>
   <data name="StaffChecking" xml:space="preserve"><value>Выполняется проверка…</value></data>
   <data name="StaffTestsCount" xml:space="preserve"><value>Тестов</value></data>
   <data name="StaffScore" xml:space="preserve"><value>Баллы</value></data>
