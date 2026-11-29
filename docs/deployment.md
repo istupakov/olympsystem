@@ -60,7 +60,7 @@ Create `.env` next to [compose.yaml](../compose.yaml) and
 ```dotenv
 DB_PASSWORD=replace-with-the-database-password
 BACKUP_GROUP_ID=1000
-ApiKeys__0=replace-with-the-runner-key
+RunnerApi__ApiKey=replace-with-the-runner-key
 ReverseProxy__KnownProxies__0=192.0.2.10
 MailService__UserName=replace-with-the-smtp-username
 MailService__Password=replace-with-the-smtp-password
@@ -75,6 +75,11 @@ immediate peer seen by the application; Docker NAT may change it. If needed,
 enable Debug logging for
 `Microsoft.AspNetCore.HttpOverrides.ForwardedHeadersMiddleware` to identify the
 unknown proxy address.
+
+To enable the [trial-run REST API](trial-run-api.md), set a separate random
+`TrialRunApi__ApiKey` in `.env` (or in the application environment outside Compose)
+and recreate the site container. If unset or blank, requests to these endpoints
+are rejected. Keep this key distinct from the Runner key.
 
 After preparation, build and start the application. It mounts `./tls` read-only.
 
@@ -213,7 +218,8 @@ certificates automatically.
 ## Runner and checks
 
 Set Runner's `RunnerServerAddress` to `https://olymp.nstu.ru` and `ApiKey` to the
-same value as the website's `ApiKeys__0`. Use the main hostname directly.
+same value as the website's `RunnerApi__ApiKey`. Use the main hostname directly.
+If the website's key is unset or blank, Runner connections are rejected.
 
 `/healthz` checks the website and database. Verify sign-in, staff pages,
 and a Runner judging a submission. The application accepts forwarded IP and HTTPS

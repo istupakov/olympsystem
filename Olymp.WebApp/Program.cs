@@ -18,6 +18,7 @@ using Olymp.Checker.AntiCheat;
 using Olymp.Domain;
 using Olymp.Domain.Models;
 using Olymp.WebApp;
+using Olymp.WebApp.Api;
 using Olymp.WebApp.Components;
 using Olymp.WebApp.Components.Account;
 using Olymp.WebApp.Components.Contests;
@@ -77,7 +78,8 @@ var juryOrAdminPolicy = new AuthorizationPolicyBuilder(defaultPolicy)
 
 builder.Services.AddAuthorizationBuilder()
     .SetDefaultPolicy(defaultPolicy)
-    .AddPolicy(PolicyNames.Runner, policy => policy.AddAuthenticationSchemes("ApiKey").RequireAuthenticatedUser())
+    .AddPolicy(PolicyNames.Runner, policy => policy.AddAuthenticationSchemes(PolicyNames.Runner).RequireAuthenticatedUser())
+    .AddPolicy(PolicyNames.TrialRunApi, policy => policy.AddAuthenticationSchemes(PolicyNames.TrialRunApi).RequireAuthenticatedUser())
     .AddPolicy("SignedIn", signedInPolicy)
     .AddPolicy(PolicyNames.PermanentAccount, permanentAccountPolicy)
     .AddPolicy(PolicyNames.OlympUser, olympUserPolicy)
@@ -121,6 +123,7 @@ builder.Services.AddWebEncoders(options =>
 
 builder.Services.AddScoped<CompetitorManagementService>();
 builder.Services.AddScoped<ContestProblemService>();
+builder.Services.AddScoped<TrialRunService>();
 builder.Services.AddScoped<ContestImportService>();
 builder.Services.AddScoped<ContestImportAccessService>();
 builder.Services.AddScoped<ReferenceSubmissionService>();
@@ -167,8 +170,13 @@ builder.Services.AddScoped<IdentityRedirectManager>();
 builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuthenticationStateProvider>();
 
 builder.Services.AddAuthentication(options => options.DefaultScheme = IdentityConstants.ApplicationScheme)
-    .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>("ApiKey", options =>
-        options.ApiKeys = builder.Configuration.GetSection("ApiKeys").Get<string[]>() ?? [])
+    .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(PolicyNames.Runner, options =>
+        options.ApiKey = builder.Configuration["RunnerApi:ApiKey"])
+    .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(PolicyNames.TrialRunApi, options =>
+    {
+        options.BearerToken = true;
+        options.ApiKey = builder.Configuration["TrialRunApi:ApiKey"];
+    })
     .AddIdentityCookies();
 builder.Services.AddGrpc();
 
@@ -270,6 +278,7 @@ app.MapLanguageEndpoint();
 app.MapContestDownloads();
 app.MapSubmissionDownloads();
 app.MapStaffDownloads();
+app.MapTrialRunApi();
 app.MapGrpcService<RunnerService>().RequireAuthorization(PolicyNames.Runner);
 
 app.Run();

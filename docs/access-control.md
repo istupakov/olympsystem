@@ -452,7 +452,8 @@ details, including to jury members without a contest management assignment.
 | Delete a problem and its tests, remaining submissions, check history, and messages | Administrator or jury member with the stored `contest-manage` assignment for this contest. Requires confirmation and no submissions or messages linked to `Competitor` accounts. Conditions are rechecked when deleting. |
 | Read compiler configurations and Runner diagnostics; run anti-cheat analysis and trial runs | Jury or administrator. Analysis applies no participant penalties automatically. |
 | Manage news, users, roles, coach claims, organizations, and compiler records; rejudge submissions | Administrator only. |
-| Runner RPC | Separate API-key authentication. |
+| Runner RPC | Separate Runner API key passed directly in `Authorization`, without a `Bearer` prefix. Cookie authentication and the trial-run API key do not grant access. |
+| List available compilers and run solutions or validators through `/api` | Separate administrative API key in `Authorization: Bearer …`. Grants access to all tasks, including hidden, inactive and archived tasks, and their active tests, including closed tests. Cookie authentication and Runner keys do not grant access. |
 
 Staff operations require the complete account policy, including email migration.
 Contest management uses `ManageContest`; stored assignments are rechecked for each

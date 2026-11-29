@@ -75,6 +75,7 @@ public class RunnerRpcTests(WebAppFactory factory) : IClassFixture<WebAppFactory
     [InlineData(null)]
     [InlineData("")]
     [InlineData("wrong-key")]
+    [InlineData("Bearer TestApiKey")]
     public async Task RunnerRequiresConfiguredApiKeyInsteadOfRedirectingToLogin(string? apiKey)
     {
         using var client = factory.CreateSiteClient();
@@ -100,7 +101,7 @@ public class RunnerRpcTests(WebAppFactory factory) : IClassFixture<WebAppFactory
         await using var server = factory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?> { ["ApiKeys:0"] = "test-runner-key" }));
+                new Dictionary<string, string?> { ["RunnerApi:ApiKey"] = "test-runner-key" }));
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<ICheckerManager>();

@@ -453,6 +453,7 @@
   <data name="StaffNotAdded" xml:space="preserve"><value>Not added</value></data>
   <data name="StaffCompilerAdded" xml:space="preserve"><value>Compiler added, disabled. Enable it separately when ready.</value></data>
   <data name="StaffCompilerUnavailable" xml:space="preserve"><value>The compiler is unavailable, or Runner has not passed self-testing.</value></data>
+  <data name="StaffValidatorRequiresCpp" xml:space="preserve"><value>A C++ compiler is required to run a validator.</value></data>
   <data name="StaffDisableCompilerConfirm" xml:space="preserve"><value>Disable “{0}”? New submissions cannot select it, and queued submissions using it will wait until it is enabled again.</value></data>
   <data name="StaffRunCode" xml:space="preserve"><value>Trial run</value></data>
   <data name="StaffInputData" xml:space="preserve"><value>Input data</value></data>
@@ -673,6 +674,7 @@
   <data name="StaffSubmissionOperations" xml:space="preserve"><value>Submission actions</value></data>
   <data name="StaffProblemId" xml:space="preserve"><value>Problem ID</value></data>
   <data name="StaffAllActiveTests" xml:space="preserve"><value>All active tests</value></data>
+  <data name="StaffCustomInput" xml:space="preserve"><value>Custom input</value></data>
   <data name="StaffChecking" xml:space="preserve"><value>Checking…</value></data>
   <data name="StaffTestsCount" xml:space="preserve"><value>Tests</value></data>
   <data name="StaffScore" xml:space="preserve"><value>Score</value></data>

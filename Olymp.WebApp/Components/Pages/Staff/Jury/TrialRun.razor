@@ -5,9 +5,11 @@
 @using Olymp.Checker
 @using Olymp.WebApp.Components.Submissions
 @using Olymp.WebApp.Services.Checker
+@using Olymp.WebApp.Services
 @using Olymp.WebApp.Services.Contests
 @inject IDbContextFactory<OlympContext> ContextFactory
 @inject ICheckerManager Checkers
+@inject TrialRunService TrialRuns
 @inject ILogger<TrialRun> Logger
 @inject NavigationManager Navigation
 
@@ -76,17 +78,18 @@ else
             {
                 @if (!_input.Validator) { <button type="button" class="btn btn-outline-secondary mb-3" @onclick="ResetLimits">@SiteResources.StaffResetRunLimits</button> }
                 <div class="mb-3"><label for="trial-test" class="form-label">@SiteResources.StaffTest</label>
-                    <InputSelect id="trial-test" class="form-select" @bind-Value="_input.Test">
+                    <InputSelect id="trial-test" class="form-select" @bind-Value="_input.Test" @bind-Value:after="ChangeTest">
                         <option value="">@SiteResources.StaffAllActiveTests</option>
+                        <option value="@CustomInputTest">@SiteResources.StaffCustomInput</option>
                         @foreach (var test in _tests) { <option value="@test.Id">@SiteResources.StaffTest @test.Number · ID @test.Id @(!test.Active ? $"({SiteResources.StaffDisabled})" : null)</option> }
                     </InputSelect>
                 </div>
-                @if (_input.Test is int test) { <p><a href="jury/problems/@_problem.Id/tests/@test">@SiteResources.StaffTest</a></p> }
+                @if (!UsesCustomInput && _input.Test is int test) { <p><a href="jury/problems/@_problem.Id/tests/@test">@SiteResources.StaffTest</a></p> }
             }
             <label for="trial-source" class="form-label">@SiteResources.SourceCode</label>
             <InputTextArea id="trial-source" class="form-control font-monospace mb-3" rows="12" @bind-Value="_input.Source" />
             <ValidationMessage For="() => _input.Source" class="text-danger" />
-            @if (!HasTaskContext)
+            @if (UsesCustomInput)
             {
                 <label for="trial-input" class="form-label">@SiteResources.StaffInputData</label>
                 <InputTextArea id="trial-input" class="form-control font-monospace mb-3" rows="6" @bind-Value="_input.Input" />
@@ -138,6 +141,7 @@ else
     [SupplyParameterFromQuery] public string? Configuration { get; set; }
     [CascadingParameter] private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
+    private const int CustomInputTest = 0;
     private static readonly int[] MemoryLimits = [8, 16, 32, 64, 128, 256, 512];
     private RunInput _input = new();
     private EditContext _editContext = default!;
@@ -151,7 +155,8 @@ else
     private string? _error;
 
     private bool HasTaskContext => Submission.HasValue || Problem.HasValue;
-    private bool InvalidTest => HasTaskContext && _problem is not null && _input.Test is int test && !_tests.Any(item => item.Id == test);
+    private bool UsesCustomInput => !HasTaskContext || _input.Test == CustomInputTest;
+    private bool InvalidTest => !UsesCustomInput && _problem is not null && _input.Test is int test && !_tests.Any(item => item.Id == test);
     private ICheckerService? CurrentRunner => AvailableRunners.SingleOrDefault(item => item.Id == _input.Runner);
     private IEnumerable<Compilator> AvailableCompilers => _compilers.Where(c => !_input.Validator || c.Language == "C++");
     private IEnumerable<ICheckerService> AvailableRunners => Checkers.Checkers.Values.Where(item => HasTaskContext
@@ -221,6 +226,12 @@ else
         SelectConfiguration();
     }
 
+    private void ChangeTest()
+    {
+        _output = null;
+        _error = null;
+    }
+
     private void ChangeMode()
     {
         _output = null;
@@ -263,11 +274,16 @@ else
             if (_input.Runner is not Guid runnerId || !Checkers.Checkers.TryGetValue(runnerId, out var runner)) { _error = SiteResources.StaffNoRunners; return; }
             double seconds = _input.Seconds;
             int memory = _input.Memory;
-            var configurations = runner.Compilators ?? [.. runner.Configurations.Select(config => new CompilatorInfo(config, $"{config.Name} ({config.ConfigName})", null))];
-
-            if (!HasTaskContext)
+            if (UsesCustomInput)
             {
-                var configuration = configurations.SingleOrDefault(item => item.FullName == _input.Configuration);
+                var configuration = CurrentConfiguration;
+                if (HasTaskContext)
+                {
+                    await using var db = await ContextFactory.CreateDbContextAsync(cancellation.Token);
+                    var compiler = await db.Compilators.AsNoTracking().SingleOrDefaultAsync(item => item.Id == _input.Compiler && item.IsActive, cancellation.Token);
+                    if (compiler is null || !runner.CanCheck(compiler)) { _error = SiteResources.StaffCompilerUnavailable; return; }
+                    configuration = runner.Compilators!.Single(item => item.Error is null && CompilerMatching.Matches(compiler, item));
+                }
                 if (configuration is null || configuration.Error is not null) { _error = SiteResources.StaffConfigurationUnavailable; return; }
                 if (_input.Validator)
                 {
@@ -284,28 +300,23 @@ else
                 return;
             }
 
-            await using var db = await ContextFactory.CreateDbContextAsync(cancellation.Token);
-            var compiler = await db.Compilators.AsNoTracking().SingleOrDefaultAsync(item => item.Id == _input.Compiler && item.IsActive, cancellation.Token);
-            if (compiler is null || !runner.CanCheck(compiler) || (_input.Validator && compiler.Language != "C++")) { _error = SiteResources.StaffCompilerUnavailable; return; }
-            var info = configurations.Single(item => CompilerMatching.Matches(compiler, item) && item.Error is null);
-            var problem = await db.Problems.AsNoTracking().SingleOrDefaultAsync(item => item.Id == _input.Problem, cancellation.Token);
-            if (problem is null) { _error = SiteResources.PageNotFoundMessage; return; }
-
-            var tests = await db.Tests.AsNoTracking().Where(item => item.ProblemId == problem.Id && (_input.Test.HasValue ? item.Id == _input.Test : item.IsActive))
-                .OrderBy(item => item.Number).Select(item => new CheckTest(item.Number, item.Input, item.Output, item.Score)).ToArrayAsync(cancellation.Token);
-            if (tests.Length == 0) { _error = SiteResources.StaffNoTests; return; }
-
+            var options = new TrialRunOptions(_input.Problem!.Value, _input.Compiler!.Value, _input.Source,
+                runnerId, _input.Test, seconds, memory);
             if (_input.Validator)
             {
-                var validation = await runner.Validate(_input.Source, info, [.. tests.Select(t => new ValidatorTest(t.Number, t.Input))], cancellation.Token);
-                if (!_disposed && !cancellation.IsCancellationRequested) _output = new(null, validation.Log, 0, 0, tests.Length, Validation: validation);
-                return;
+                var validation = await TrialRuns.ValidateAsync(options, cancellation.Token);
+                if (!_disposed && !cancellation.IsCancellationRequested)
+                    _output = new(null, validation.Log, 0, 0, validation.Tests.Count, Validation: validation);
             }
-
-            var request = new CheckRequest(Guid.NewGuid().ToString("N"), _input.Source, info, problem.CheckerId, tests, TimeSpan.FromSeconds(seconds), memory, true);
-            var result = await runner.Check(request, cancellation.Token);
-            if (!_disposed && !cancellation.IsCancellationRequested) _output = new(result, result.Log, seconds, memory, tests.Length, Checked: true);
+            else
+            {
+                var result = await TrialRuns.RunAsync(options, cancellation.Token);
+                if (!_disposed && !cancellation.IsCancellationRequested)
+                    _output = new(result.Result, result.Result.Log, result.TimeLimitSeconds, result.MemoryLimitMiB, result.Tests.Count, Checked: true);
+            }
         }
+        catch (EntityNotFoundException) { _error = SiteResources.PageNotFoundMessage; }
+        catch (OperationValidationException exception) { _error = exception.Message; }
         catch (OperationCanceledException) { }
         catch (Exception exception)
         {
